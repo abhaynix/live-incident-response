@@ -1,6 +1,7 @@
 import { incidentSchema, type IncidentEvent, type Session } from '@lir/shared';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, getVersionConflict } from './api.js';
+import { AuditTimeline } from './audit/AuditTimeline.js';
 import { demoIncident } from './simulator/payloads.js';
 import { ConnectionPill } from './sync/ConnectionPill.js';
 import { orderedEvents } from './sync/eventLog.js';
@@ -77,6 +78,7 @@ function Incident({ session, invite }: { session: Session; invite: string | null
   const { log, status, attempt, recovered, lastSeenSeq, simulateOutage } = useIncidentFeed();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState<'feed' | 'audit'>('feed');
   const [reconciledIncident, setReconciledIncident] = useState(session.incident);
   const events = orderedEvents(log);
   const closedEvent = events.find((e) => e.type === 'INCIDENT_CLOSED');
@@ -143,20 +145,44 @@ function Incident({ session, invite }: { session: Session; invite: string | null
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <ol className="feed" reversed>
-          {[...events].reverse().map((event) => (
-            <li key={event.seq}>
-              <span>
-                #{event.seq} {event.type} {describe(event)}
-              </span>
-              {!closed && event.payload['requiresAck'] === true && event.entityId && (
-                <button type="button" onClick={run(() => api.ack(event.entityId ?? ''))}>
-                  ACK
-                </button>
-              )}
-            </li>
-          ))}
-        </ol>
+        <div className="view-toggle" role="tablist" aria-label="Workspace view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'feed'}
+            className={view === 'feed' ? 'active' : ''}
+            onClick={() => setView('feed')}
+          >
+            Live Feed
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'audit'}
+            className={view === 'audit' ? 'active' : ''}
+            onClick={() => setView('audit')}
+          >
+            Audit Timeline
+          </button>
+        </div>
+        {view === 'feed' ? (
+          <ol className="feed" reversed>
+            {[...events].reverse().map((event) => (
+              <li key={event.seq}>
+                <span>
+                  #{event.seq} {event.type} {describe(event)}
+                </span>
+                {!closed && event.payload['requiresAck'] === true && event.entityId && (
+                  <button type="button" onClick={run(() => api.ack(event.entityId ?? ''))}>
+                    ACK
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <AuditTimeline incidentId={session.incident.id} events={events} />
+        )}
       </main>
     </>
   );
