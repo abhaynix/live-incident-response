@@ -7,6 +7,8 @@ import { participantKindSchema } from './participant.js';
 
 export const SOCKET_EVENTS = {
   incidentEvent: 'incident:event',
+  pingRtt: 'ping:rtt',
+  presenceCount: 'presence:count',
 } as const;
 
 export const EVENTS_PAGE_SIZE = 500;

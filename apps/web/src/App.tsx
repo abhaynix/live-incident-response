@@ -75,7 +75,16 @@ export function App() {
 const CONFLICT_NOTICE = 'Updated by another operator — synced to latest state';
 
 function Incident({ session, invite }: { session: Session; invite: string | null }) {
-  const { log, status, attempt, recovered, lastSeenSeq, simulateOutage } = useIncidentFeed();
+  const {
+    log,
+    status,
+    attempt,
+    recovered,
+    lastSeenSeq,
+    rttMs,
+    activeClients,
+    simulateOutage,
+  } = useIncidentFeed();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [view, setView] = useState<'feed' | 'audit'>('feed');
@@ -114,7 +123,17 @@ function Incident({ session, invite }: { session: Session; invite: string | null
           recovered={recovered}
           initial={lastSeenSeq === 0}
         />
+        {status === 'CONNECTED' && (rttMs !== null || activeClients > 0) && (
+          <span className="live-telemetry" data-testid="live-telemetry">
+            {rttMs !== null && <span>{rttMs}ms</span>}
+            {rttMs !== null && activeClients > 0 && <span aria-hidden="true"> · </span>}
+            {activeClients > 0 && <span>{activeClients} active</span>}
+          </span>
+        )}
         <span>{events.length} events</span>
+        <span className="seq-readout" data-testid="last-seen-seq">
+          seq #{lastSeenSeq}
+        </span>
         {session.kind === 'OWNER' && !closed && (
           <button type="button" onClick={run(() => api.closeIncident(currentVersion))}>
             End incident

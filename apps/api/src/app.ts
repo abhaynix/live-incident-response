@@ -31,6 +31,7 @@ import {
 } from './idempotency.js';
 import { lockActiveIncident, toWireEvent, writeEvent, type NewEvent } from './ledger.js';
 import { toWireDroneRequest, toWireIncident } from './occ.js';
+import { checkReadiness } from './probes.js';
 
 export interface AppDeps {
   db: PrismaClient;
@@ -38,6 +39,7 @@ export interface AppDeps {
   log: Logger;
   jwtSecret: string;
   cookieSecure: boolean;
+  readyzTimeoutMs?: number;
 }
 
 interface Actor {
@@ -56,7 +58,7 @@ function toSession({ participant, incident }: Actor): Session {
   };
 }
 
-export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) {
+export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeoutMs }: AppDeps) {
   const sessions = createSessions(jwtSecret, cookieSecure);
   const app = express();
   const server = createServer(app);
@@ -178,6 +180,30 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
   function requireRole(actor: Actor, ...kinds: Participant['kind'][]): void {
     if (!kinds.includes(actor.participant.kind)) throw new HttpError(403, 'Role not allowed');
   }
+
+  const healthzHandler = (_req: Request, res: Response) => {
+    res.json({ status: 'ok', uptimeSec: Math.round(process.uptime()) });
+  };
+  app.get('/api/healthz', healthzHandler);
+  app.get('/healthz', healthzHandler);
+
+  const readyzHandler = route(async (_req, res) => {
+    const result = await checkReadiness(
+      {
+        postgres: () => db.$queryRaw`SELECT 1`,
+        redis: () => redis.ping(),
+      },
+      readyzTimeoutMs,
+    );
+    if (!result.ready) {
+      log.warn({ checks: result.checks }, 'readiness check failed');
+      res.status(503).json({ status: result.status, checks: result.checks });
+      return;
+    }
+    res.json({ status: result.status, checks: result.checks });
+  });
+  app.get('/api/readyz', readyzHandler);
+  app.get('/readyz', readyzHandler);
 
   app.get(
     '/api/health',
@@ -555,11 +581,34 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
     void work.finally(() => pending.delete(work));
   };
 
+  async function broadcastPresenceCount(incidentId: string): Promise<void> {
+    try {
+      const sockets = await io.in(room(incidentId)).fetchSockets();
+      io.to(room(incidentId)).emit(SOCKET_EVENTS.presenceCount, sockets.length);
+    } catch (err) {
+      log.error({ err }, 'presence count broadcast failed');
+    }
+  }
+
   io.on('connection', (socket) => {
     const { participantId, incidentId } = socket.data as { participantId: string; incidentId: string };
-    void socket.join(room(incidentId));
+    track(
+      Promise.resolve(socket.join(room(incidentId))).then(() =>
+        broadcastPresenceCount(incidentId),
+      ),
+    );
     track(setPresence(incidentId, participantId, 'CONNECTED'));
+    socket.on(
+      SOCKET_EVENTS.pingRtt,
+      (
+        clientTs: unknown,
+        ack?: (payload: { clientTs: unknown; serverTs: number }) => void,
+      ) => {
+        if (typeof ack === 'function') ack({ clientTs, serverTs: Date.now() });
+      },
+    );
     socket.on('disconnect', () => {
+      track(broadcastPresenceCount(incidentId));
       const stillOnline = [...io.of('/').sockets.values()].some(
         (other) => other.data.participantId === participantId,
       );
