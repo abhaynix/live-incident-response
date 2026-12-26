@@ -30,7 +30,9 @@ export function ConnectionPill({ status, attempt, recovered, initial }: Props) {
   return (
     <span className={`pill ${tone}`} role="status">
       <span className="dot" aria-hidden="true" />
-      {label}
+      <span key={label} className="pill-label">
+        {label}
+      </span>
     </span>
   );
 

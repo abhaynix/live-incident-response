@@ -7,19 +7,28 @@ import { demoIncident } from './simulator/payloads.js';
 import { ConnectionPill } from './sync/ConnectionPill.js';
 import { orderedEvents } from './sync/eventLog.js';
 import { useIncidentFeed } from './sync/useIncidentFeed.js';
+import { InviteLink } from './ui/InviteLink.js';
+import { Tabs } from './ui/Tabs.js';
 
 const simulatorEnabled = import.meta.env['VITE_ENABLE_SIMULATOR'] === 'true';
 const SimulatorPanel = lazy(() => import('./simulator/SimulatorPanel.js'));
 
 const joinToken = new URLSearchParams(window.location.search).get('join');
 
+const VIEWS = [
+  { key: 'feed', label: 'Live Feed' },
+  { key: 'audit', label: 'Audit Timeline' },
+] as const;
+
 export function App() {
   const [session, setSession] = useState<Session | null | 'loading'>('loading');
   const [invite, setInvite] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
   const fail = (err: unknown) => {
     console.error(err);
+    setPending(false);
     setError(err instanceof Error ? err.message : 'Request failed');
   };
 
@@ -32,9 +41,17 @@ export function App() {
     });
   }, []);
 
-  if (session === 'loading') return <p>Loading...</p>;
+  if (session === 'loading') {
+    return (
+      <main className="start">
+        <p className="loading">Loading...</p>
+      </main>
+    );
+  }
 
   const start = () => {
+    setPending(true);
+    setError(null);
     api.createIncident(demoIncident()).then((result) => {
       setInvite(`${window.location.origin}/?join=${result.joinToken}`);
       setSession(result.session);
@@ -43,6 +60,8 @@ export function App() {
 
   const join = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setPending(true);
+    setError(null);
     const form = new FormData(event.currentTarget);
     api.join(joinToken ?? '', String(form.get('name')), String(form.get('role'))).then((joined) => {
       window.history.replaceState(null, '', '/');
@@ -52,20 +71,39 @@ export function App() {
 
   if (session === null) {
     return (
-      <main>
-        <h1>Live Incident Response</h1>
-        {joinToken ? (
-          <form onSubmit={join}>
-            <input name="name" placeholder="Display name" required maxLength={60} />
-            <input name="role" placeholder="Role or organization" required maxLength={60} />
-            <button type="submit">Join incident</button>
-          </form>
-        ) : (
-          <button type="button" onClick={start}>
-            Start demo incident
-          </button>
-        )}
-        {error && <p role="alert">{error}</p>}
+      <main className="start">
+        <div className="start-inner reveal">
+          <h1>Live Incident Response</h1>
+          <p className="lede">
+            {joinToken
+              ? 'You were invited to an incident. Enter your name and role to join.'
+              : 'Start a demo incident, then invite another device to watch events sync live.'}
+          </p>
+          {joinToken ? (
+            <form className="join" onSubmit={join}>
+              <label className="field">
+                Your name
+                <input name="name" placeholder="Display name" required maxLength={60} />
+              </label>
+              <label className="field">
+                Your role
+                <input name="role" placeholder="Role or organization" required maxLength={60} />
+              </label>
+              <button type="submit" className="btn btn-primary" disabled={pending}>
+                {pending ? 'Joining...' : 'Join incident'}
+              </button>
+            </form>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={start} disabled={pending}>
+              {pending ? 'Starting...' : 'Start demo incident'}
+            </button>
+          )}
+          {error && (
+            <p className="alert alert-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
       </main>
     );
   }
@@ -110,83 +148,82 @@ function Incident({ session, invite }: { session: Session; invite: string | null
 
   return (
     <>
-      <header>
-        <strong>{session.incident.title}</strong>
-        <ConnectionPill
-          status={status}
-          attempt={attempt}
-          recovered={recovered}
-          initial={lastSeenSeq === 0}
-        />
-        {status === 'CONNECTED' && (rttMs !== null || activeClients > 0) && (
-          <span className="live-telemetry" data-testid="live-telemetry">
-            {rttMs !== null && <span>{rttMs}ms</span>}
-            {rttMs !== null && activeClients > 0 && <span aria-hidden="true"> · </span>}
-            {activeClients > 0 && <span>{activeClients} active</span>}
-          </span>
-        )}
-        <span>{events.length} events</span>
-        <span className="seq-readout" data-testid="header-last-seen-seq">
-          seq #{lastSeenSeq}
-        </span>
-        {session.kind === 'OWNER' && !closed && (
-          <button type="button" onClick={() => run(() => api.closeIncident(currentVersion))}>
-            End incident
-          </button>
-        )}
-        {simulatorEnabled && !closed && (
-          <Suspense fallback={null}>
-            <SimulatorPanel
-              session={session}
-              events={events}
-              status={status}
-              lastSeenSeq={lastSeenSeq}
-              dropsPending={feed.dropsPending}
-              onDropFrames={feed.dropFrames}
-              onSimulateOutage={feed.simulateOutage}
-              onNotice={setNotice}
-            />
-          </Suspense>
-        )}
+      <header className="bar">
+        <div className="bar-inner">
+          <h1 title={session.incident.title}>{session.incident.title}</h1>
+          <ConnectionPill
+            status={status}
+            attempt={attempt}
+            recovered={recovered}
+            initial={lastSeenSeq === 0}
+          />
+          <div className="bar-meta">
+            {status === 'CONNECTED' && (rttMs !== null || activeClients > 0) && (
+              <span data-testid="live-telemetry">
+                {rttMs !== null && <span>{rttMs}ms</span>}
+                {rttMs !== null && activeClients > 0 && <span aria-hidden="true"> · </span>}
+                {activeClients > 0 && <span>{activeClients} active</span>}
+              </span>
+            )}
+            <span>
+              {events.length} {events.length === 1 ? 'event' : 'events'}
+            </span>
+            <span data-testid="header-last-seen-seq">seq #{lastSeenSeq}</span>
+          </div>
+          <div className="bar-actions">
+            {session.kind === 'OWNER' && !closed && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => run(() => api.closeIncident(currentVersion))}
+              >
+                End incident
+              </button>
+            )}
+            {simulatorEnabled && !closed && (
+              <Suspense fallback={null}>
+                <SimulatorPanel
+                  session={session}
+                  events={events}
+                  status={status}
+                  lastSeenSeq={lastSeenSeq}
+                  dropsPending={feed.dropsPending}
+                  onDropFrames={feed.dropFrames}
+                  onSimulateOutage={feed.simulateOutage}
+                  onNotice={setNotice}
+                />
+              </Suspense>
+            )}
+          </div>
+        </div>
       </header>
-      <main>
-        {closed && <p className="banner">Incident closed. Records are read-only.</p>}
+      <main className="workspace">
+        {closed && <p className="alert alert-closed">Incident closed. Records are read-only.</p>}
         {notice && (
-          <p className="notice" role="status">
+          <p className="alert alert-notice" role="status">
             {notice}
           </p>
         )}
-        {invite && (
-          <p>
-            Invite link: <code>{invite}</code>
+        {invite && <InviteLink url={invite} />}
+        {error && (
+          <p className="alert alert-error" role="alert">
+            {error}
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
-        <div className="view-toggle" role="tablist" aria-label="Workspace view">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === 'feed'}
-            className={view === 'feed' ? 'active' : ''}
-            onClick={() => setView('feed')}
-          >
-            Live Feed
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === 'audit'}
-            className={view === 'audit' ? 'active' : ''}
-            onClick={() => setView('audit')}
-          >
-            Audit Timeline
-          </button>
+        <Tabs id="view" label="Workspace view" items={VIEWS} value={view} onChange={setView} />
+        <div
+          key={view}
+          id="view-panel"
+          className="tabpanel"
+          role="tabpanel"
+          aria-labelledby={`view-tab-${view}`}
+        >
+          {view === 'feed' ? (
+            <Feed events={events} closed={closed} onAck={ack} />
+          ) : (
+            <AuditTimeline incidentId={session.incident.id} events={events} />
+          )}
         </div>
-        {view === 'feed' ? (
-          <Feed events={events} closed={closed} onAck={ack} />
-        ) : (
-          <AuditTimeline incidentId={session.incident.id} events={events} />
-        )}
       </main>
     </>
   );

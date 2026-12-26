@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import type { SyncStatus } from '../sync/syncEngine.js';
 import { OUTAGE_MS } from '../sync/useIncidentFeed.js';
+import { usePresence } from '../ui/usePresence.js';
 import { createStep, openRequests } from './actions.js';
 import { DRILL_MS, DRILL_TICK_MS, startDrill } from './drill.js';
 import { hazard } from './payloads.js';
@@ -22,6 +23,8 @@ interface Props {
 }
 
 const DROP_COUNT = 2;
+/** Matches the panel's exit duration in styles.css. */
+const EXIT_MS = 150;
 const CONFLICT_NOTICE = 'Updated by another operator — synced to latest state';
 
 export default function SimulatorPanel({
@@ -35,6 +38,8 @@ export default function SimulatorPanel({
   onNotice,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const mounted = usePresence(open, EXIT_MS);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [rate, setRate] = useState<StormRate>(1);
   const [running, setRunning] = useState(false);
   const [sent, setSent] = useState(0);
@@ -114,28 +119,55 @@ export default function SimulatorPanel({
   };
 
   return (
-    <div className="sim">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+    <div
+      className="sim"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !open) return;
+        setOpen(false);
+        trigger.current?.focus();
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className="btn"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
         Demo Controls
       </button>
-      {open && (
-        <section className="sim-panel" aria-label="Demo controls">
+      {mounted && (
+        <section
+          className="sim-panel"
+          aria-label="Demo controls"
+          data-state={open ? 'open' : 'closing'}
+          inert={!open}
+        >
           <Telemetry
             status={status}
             lastSeenSeq={lastSeenSeq}
             dropsPending={dropsPending}
             meter={meter}
           />
-          <button type="button" onClick={toggleDrill} disabled={running}>
+          <button type="button" className="btn btn-primary" onClick={toggleDrill} disabled={running}>
             {drilling ? 'Stop drill' : 'Full Chaos Drill'}
           </button>
           {drillTick !== null && (
-            <p>
-              Drill: {((drillTick * DRILL_TICK_MS) / 1000).toFixed(1)}s of about {DRILL_MS / 1000}s
-              {!drilling && ' (ended)'}
-            </p>
+            <>
+              <div className="meter" aria-hidden="true">
+                <span
+                  style={{
+                    transform: `scaleX(${Math.min(1, (drillTick * DRILL_TICK_MS) / DRILL_MS)})`,
+                  }}
+                />
+              </div>
+              <p>
+                Drill: {((drillTick * DRILL_TICK_MS) / 1000).toFixed(1)}s of about{' '}
+                {DRILL_MS / 1000}s{!drilling && ' (ended)'}
+              </p>
+            </>
           )}
-          <button type="button" onClick={spawn}>
+          <button type="button" className="btn" onClick={spawn}>
             Spawn single hazard
           </button>
           <div className="row">
@@ -153,7 +185,7 @@ export default function SimulatorPanel({
                 ))}
               </select>
             </label>
-            <button type="button" onClick={toggleStorm} disabled={drilling}>
+            <button type="button" className="btn" onClick={toggleStorm} disabled={drilling}>
               {running ? 'Stop storm' : 'Start storm'}
             </button>
           </div>
@@ -162,6 +194,7 @@ export default function SimulatorPanel({
           </p>
           <button
             type="button"
+            className="btn"
             disabled={status !== 'CONNECTED' || drilling}
             onClick={() => onSimulateOutage()}
           >
@@ -169,12 +202,17 @@ export default function SimulatorPanel({
           </button>
           <button
             type="button"
+            className="btn"
             disabled={status !== 'CONNECTED' || dropsPending > 0}
             onClick={() => onDropFrames(DROP_COUNT)}
           >
             Drop Next {DROP_COUNT} Frames
           </button>
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p className="alert alert-error" role="alert">
+              {error}
+            </p>
+          )}
         </section>
       )}
     </div>
