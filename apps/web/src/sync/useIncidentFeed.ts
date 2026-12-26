@@ -2,11 +2,15 @@ import { incidentEventSchema, EVENTS_PAGE_SIZE, SOCKET_EVENTS } from '@lir/share
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { api, ApiError } from '../api.js';
+import { createFrameDropper } from './frameDropper.js';
 import { createSyncEngine, initialSyncState } from './syncEngine.js';
 
 export const OUTAGE_MS = 5_000;
 export const RTT_INTERVAL_MS = 5_000;
 const RTT_TIMEOUT_MS = 4_000;
+
+const simulatorEnabled = import.meta.env['VITE_ENABLE_SIMULATOR'] === 'true';
+const noop = () => undefined;
 
 const BACKOFF = {
   reconnection: true,
@@ -22,7 +26,9 @@ export function useIncidentFeed() {
   const [state, setState] = useState(initialSyncState);
   const [rttMs, setRttMs] = useState<number | null>(null);
   const [activeClients, setActiveClients] = useState(0);
-  const outageRef = useRef<(() => void) | null>(null);
+  const outageRef = useRef<(() => () => void) | null>(null);
+  const dropRef = useRef<((count: number) => void) | null>(null);
+  const [dropsPending, setDropsPending] = useState(0);
 
   useEffect(() => {
     const socket: Socket = io({ ...BACKOFF, autoConnect: false });
@@ -32,6 +38,8 @@ export function useIncidentFeed() {
       isLockout,
       onChange: setState,
     });
+    const frames = createFrameDropper((event) => engine.receive(event), setDropsPending);
+    dropRef.current = frames.drop;
     let disposed = false;
     let rejections = 0;
     let rejectedTimer: number | undefined;
@@ -109,7 +117,7 @@ export function useIncidentFeed() {
         console.error('invalid event from server', parsed.error);
         return;
       }
-      engine.receive(parsed.data);
+      frames.receive(parsed.data);
     });
 
     const goOffline = () => engine.offline();
@@ -122,17 +130,23 @@ export function useIncidentFeed() {
      * real backoff runs and fails until the outage ends.
      */
     outageRef.current = () => {
-      if (!socket.connected || outageTimer !== undefined) return;
+      if (!socket.connected || outageTimer !== undefined) return noop;
       const transports = socket.io.opts.transports ?? ['polling', 'websocket'];
       socket.io.opts.transports = [];
-      outageTimer = window.setTimeout(() => {
+      let timer: number | undefined = undefined;
+      /** Ends this outage, on time or early. Does nothing once it is over. */
+      const end = () => {
+        if (disposed || outageTimer !== timer) return;
+        window.clearTimeout(timer);
         outageTimer = undefined;
         socket.io.opts.transports = transports;
         // Skip the rest of the pending backoff delay.
         socket.disconnect();
         socket.connect();
-      }, OUTAGE_MS);
+      };
+      timer = outageTimer = window.setTimeout(end, OUTAGE_MS);
       socket.io.engine.close();
+      return end;
     };
 
     socket.connect();
@@ -140,6 +154,7 @@ export function useIncidentFeed() {
     return () => {
       disposed = true;
       outageRef.current = null;
+      dropRef.current = null;
       window.removeEventListener('offline', goOffline);
       window.removeEventListener('online', goOnline);
       window.clearTimeout(outageTimer);
@@ -152,7 +167,11 @@ export function useIncidentFeed() {
     };
   }, []);
 
-  const simulateOutage = useCallback(() => outageRef.current?.(), []);
+  /** Returns a function that ends the outage early. */
+  const simulateOutage = useCallback(() => outageRef.current?.() ?? noop, []);
+  const dropFrames = useCallback((count: number) => {
+    if (simulatorEnabled) dropRef.current?.(count);
+  }, []);
   const { log, status, attempt, recovered } = state;
 
   return {
@@ -164,5 +183,7 @@ export function useIncidentFeed() {
     rttMs,
     activeClients,
     simulateOutage,
+    dropFrames,
+    dropsPending,
   };
 }
