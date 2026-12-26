@@ -29,9 +29,10 @@ describe('storm', () => {
     expect(step).toHaveBeenCalledTimes(rate * 2);
   });
 
-  it('stops at the cap and leaves no timer', () => {
-    const { step, onStop } = run(5);
+  it.each([10, 20] as const)('stops at 100 events at %i/sec and leaves no timer', (rate) => {
+    const { step, onStop } = run(rate);
     vi.advanceTimersByTime(60_000);
+    expect(STORM_CAP).toBe(100);
     expect(step).toHaveBeenCalledTimes(STORM_CAP);
     expect(onStop).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);

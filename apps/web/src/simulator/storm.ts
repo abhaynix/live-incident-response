@@ -1,6 +1,6 @@
-export const STORM_RATES = [1, 3, 5] as const;
+export const STORM_RATES = [1, 5, 10, 20] as const;
 export type StormRate = (typeof STORM_RATES)[number];
-export const STORM_CAP = 30;
+export const STORM_CAP = 100;
 
 export interface StormOptions {
   rate: StormRate;
