@@ -70,25 +70,23 @@ export function AuditTimeline({ incidentId, events }: Props) {
 
   return (
     <section className="audit" aria-label="Audit timeline">
-      <div className="audit-kpis">
-        <div className="kpi">
-          <span className="kpi-label">MTTA</span>
-          <strong className="kpi-value">{formatDuration(metrics.mttaMs)}</strong>
+      <dl className="stats">
+        <div>
+          <dt title="Mean time to acknowledge">MTTA</dt>
+          <dd>{formatDuration(metrics.mttaMs)}</dd>
         </div>
-        <div className="kpi">
-          <span className="kpi-label">MTTR</span>
-          <strong className="kpi-value">{formatDuration(metrics.mttrMs)}</strong>
+        <div>
+          <dt title="Mean time to resolve">MTTR</dt>
+          <dd>{formatDuration(metrics.mttrMs)}</dd>
         </div>
-        <div className="kpi kpi-wide">
-          <span className="kpi-label">Ledger Integrity</span>
-          <strong className={`kpi-value ${isContiguous ? 'integrity-ok' : 'integrity-warn'}`}>
-            {integrityLabel}
-          </strong>
+        <div className="stat-wide">
+          <dt>Ledger integrity</dt>
+          <dd className={isContiguous ? 'integrity-ok' : 'integrity-warn'}>{integrityLabel}</dd>
         </div>
-      </div>
+      </dl>
 
       <div className="audit-toolbar">
-        <div className="filter-pills" role="group" aria-label="Filter audit entries">
+        <div className="filters" role="group" aria-label="Filter audit entries">
           {FILTERS.map(({ key, label }) => {
             const count =
               key === 'all' ? metrics.totalEvents : metrics.countsByCategory[key];
@@ -96,46 +94,48 @@ export function AuditTimeline({ incidentId, events }: Props) {
               <button
                 key={key}
                 type="button"
-                className={`filter-pill ${filter === key ? 'active' : ''}`}
+                className="btn chip"
                 aria-pressed={filter === key}
                 onClick={() => setFilter(key)}
               >
-                {label} ({count})
+                {label} <span className="chip-count">{count}</span>
               </button>
             );
           })}
         </div>
-        <button type="button" onClick={exportJson}>
+        <button type="button" className="btn" onClick={exportJson}>
           Export Audit JSON
         </button>
       </div>
 
-      {visible.length === 0 ? (
-        <p className="audit-empty">No events match the selected filter.</p>
-      ) : (
-        <ol className="timeline">
-          {visible.map((entry) => (
-            <li key={entry.seq} className={`timeline-item cat-${entry.category}`}>
-              <div className="timeline-meta">
-                <span className="seq-badge">#{entry.seq}</span>
-                <time dateTime={entry.timestamp}>{formatTimestamp(entry.timestamp)}</time>
-                <span className="actor-pill">
-                  {entry.actor.name} · {entry.actor.role}
-                </span>
-                {entry.stateDelta && (
-                  <span className="delta-chip">
-                    {entry.stateDelta.from} → {entry.stateDelta.to}
+      <div key={filter} className="timeline-wrap">
+        {visible.length === 0 ? (
+          <p className="empty">No events match the selected filter.</p>
+        ) : (
+          <ol className="timeline">
+            {visible.map((entry) => (
+              <li key={entry.seq} className={`timeline-item cat-${entry.category}`}>
+                <div className="timeline-meta">
+                  <span className="seq-badge">#{entry.seq}</span>
+                  <time dateTime={entry.timestamp}>{formatTimestamp(entry.timestamp)}</time>
+                  <span className="actor">
+                    {entry.actor.name} · {entry.actor.role}
                   </span>
-                )}
-              </div>
-              <div className="timeline-body">
-                <span className="event-type">{entry.eventType}</span>
-                <span>{entry.summary}</span>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
+                  {entry.stateDelta && (
+                    <span className="tag sev-info">
+                      {entry.stateDelta.from} → {entry.stateDelta.to}
+                    </span>
+                  )}
+                </div>
+                <div className="timeline-body">
+                  <span className="event-type">{entry.eventType}</span>
+                  <span>{entry.summary}</span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
     </section>
   );
 }
