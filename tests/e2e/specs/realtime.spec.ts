@@ -46,8 +46,8 @@ test('delivers live events across two isolated clients in under 500ms', async ({
 
     expect(latencyMs).toBeLessThan(500);
 
-    const ownerSeq = await owner.getByTestId('last-seen-seq').innerText();
-    await expect(field.getByTestId('last-seen-seq')).toHaveText(ownerSeq);
+    const ownerSeq = await owner.getByTestId('header-last-seen-seq').innerText();
+    await expect(field.getByTestId('header-last-seen-seq')).toHaveText(ownerSeq);
   } finally {
     await ownerContext.close();
     await fieldContext.close();
