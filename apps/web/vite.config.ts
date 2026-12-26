@@ -2,6 +2,8 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // One .env file at the repo root serves Compose and Vite.
+  envDir: '../..',
   plugins: [react()],
   server: {
     proxy: {

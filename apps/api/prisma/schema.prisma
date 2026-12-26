@@ -1,0 +1,184 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum IncidentStatus {
+  ACTIVE
+  CLOSED
+}
+
+enum ParticipantKind {
+  OWNER
+  OPERATOR
+  FIELD
+  REMOTE
+}
+
+enum ParticipantStatus {
+  JOINED
+  CONNECTED
+  DISCONNECTED
+  LEFT
+}
+
+enum AnnotationKind {
+  PIN
+  POLYGON
+  SECTOR
+  STAGING
+}
+
+enum Severity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum AnnotationStatus {
+  ACTIVE
+  SUPERSEDED
+}
+
+enum MessageChannel {
+  BROADCAST
+  GROUP
+  DIRECT
+}
+
+enum AckStatus {
+  DELIVERED
+  ACKED
+}
+
+enum RequestMode {
+  LOOK_AT_POINT
+  TRACK_PARTICIPANT
+}
+
+enum RequestStatus {
+  PENDING
+  ACKNOWLEDGED
+  ON_TARGET
+  COMPLETED
+}
+
+model Incident {
+  id                 String         @id @default(cuid())
+  title              String
+  type               String
+  status             IncidentStatus @default(ACTIVE)
+  joinTokenHash      String         @unique
+  reviewTokenHash    String         @unique
+  centerLat          Float
+  centerLng          Float
+  startedAt          DateTime       @default(now())
+  closedAt           DateTime?
+  ownerParticipantId String?
+  /// Last assigned ledger sequence. Incrementing it locks the row, so seq follows commit order.
+  lastSeq            Int            @default(0)
+
+  participants  Participant[]
+  events        IncidentEvent[]
+  annotations   MapAnnotation[]
+  messages      Message[]
+  droneRequests DroneRequest[]
+}
+
+model Participant {
+  id          String            @id @default(cuid())
+  incidentId  String
+  incident    Incident          @relation(fields: [incidentId], references: [id])
+  displayName String
+  orgRole     String
+  kind        ParticipantKind
+  status      ParticipantStatus @default(JOINED)
+  lastLat     Float?
+  lastLng     Float?
+  lastMovedAt DateTime?
+  lastSeenAt  DateTime?
+  joinedAt    DateTime          @default(now())
+  leftAt      DateTime?
+
+  @@index([incidentId])
+}
+
+model IncidentEvent {
+  id         String   @id @default(cuid())
+  incidentId String
+  incident   Incident @relation(fields: [incidentId], references: [id])
+  seq        Int
+  type       String
+  actorId    String?
+  entityId   String?
+  lat        Float?
+  lng        Float?
+  payload    Json
+  createdAt  DateTime @default(now())
+
+  @@unique([incidentId, seq])
+}
+
+model MapAnnotation {
+  id             String           @id @default(cuid())
+  incidentId     String
+  incident       Incident         @relation(fields: [incidentId], references: [id])
+  kind           AnnotationKind
+  label          String
+  severity       Severity
+  geometry       Json
+  status         AnnotationStatus @default(ACTIVE)
+  supersededById String?
+  createdById    String
+  createdAt      DateTime         @default(now())
+
+  @@index([incidentId])
+}
+
+model Message {
+  id                      String         @id @default(cuid())
+  incidentId              String
+  incident                Incident       @relation(fields: [incidentId], references: [id])
+  channel                 MessageChannel
+  targetRoleOrParticipantId String?
+  body                    String
+  linkedAnnotationId      String?
+  requiresAck             Boolean
+  senderId                String
+  createdAt               DateTime       @default(now())
+  acks                    MessageAck[]
+
+  @@index([incidentId])
+}
+
+model MessageAck {
+  messageId     String
+  message       Message   @relation(fields: [messageId], references: [id])
+  participantId String
+  status        AckStatus
+  updatedAt     DateTime  @updatedAt
+
+  @@id([messageId, participantId])
+}
+
+model DroneRequest {
+  id                  String        @id @default(cuid())
+  incidentId          String
+  incident            Incident      @relation(fields: [incidentId], references: [id])
+  requestedById       String
+  mode                RequestMode
+  lat                 Float?
+  lng                 Float?
+  targetParticipantId String?
+  note                String?
+  status              RequestStatus @default(PENDING)
+  assignedDroneId     String?
+  createdAt           DateTime      @default(now())
+
+  @@index([incidentId])
+}
