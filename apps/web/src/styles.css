@@ -1,0 +1,15 @@
+body { margin: 0; font-family: system-ui, sans-serif; background: #111418; color: #e8eaed; }
+header { position: sticky; top: 0; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; padding: 0.75rem; background: #1b2027; }
+main { padding: 0.75rem; }
+button, input, select { min-height: 44px; font: inherit; padding: 0 0.75rem; }
+form { display: grid; gap: 0.5rem; max-width: 22rem; }
+code { overflow-wrap: anywhere; }
+.pill { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.85rem; background: #7a5b00; }
+.pill.connected { background: #14602e; }
+.pill.offline, .pill.test-outage { background: #8c1d18; }
+.banner { background: #8c1d18; padding: 0.75rem; }
+.sim { margin-left: auto; position: relative; }
+.sim-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); display: grid; gap: 0.5rem; width: min(18rem, 90vw); padding: 0.75rem; background: #262d36; border-radius: 8px; }
+.row { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; }
+.feed { padding: 0; list-style: none; }
+.feed li { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; padding: 0.4rem 0; border-bottom: 1px solid #2b323c; }

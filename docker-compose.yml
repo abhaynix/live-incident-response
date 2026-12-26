@@ -27,6 +27,8 @@ services:
       DATABASE_URL: postgresql://lir:${POSTGRES_PASSWORD:-lir_local_dev}@postgres:5432/lir
       REDIS_URL: redis://redis:6379
       API_PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       postgres: { condition: service_healthy }
@@ -38,7 +40,11 @@ services:
       retries: 20
 
   web:
-    build: { context: ., target: web }
+    build:
+      context: .
+      target: web
+      args:
+        VITE_ENABLE_SIMULATOR: ${VITE_ENABLE_SIMULATOR:-true}
     ports:
       - '${WEB_PORT:-8080}:80'
     depends_on:
