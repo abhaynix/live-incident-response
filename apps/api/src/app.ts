@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import {
+  closeIncidentInputSchema,
   createBroadcastInputSchema,
   createHazardInputSchema,
   createIncidentInputSchema,
@@ -9,6 +10,7 @@ import {
   nextLookRequestStatus,
   SOCKET_EVENTS,
   updateLookRequestInputSchema,
+  type CreateIncidentResult,
   type IncidentEvent,
   type Session,
 } from '@lir/shared';
@@ -21,8 +23,14 @@ import type { Logger } from 'pino';
 import { Server } from 'socket.io';
 import { z } from 'zod';
 import { createSessions, hashToken, newToken } from './auth.js';
-import { HttpError } from './errors.js';
+import { HttpError, versionConflictError } from './errors.js';
+import {
+  executeIdempotent,
+  readIdempotencyKey,
+  type IdempotencyStore,
+} from './idempotency.js';
 import { lockActiveIncident, toWireEvent, writeEvent, type NewEvent } from './ledger.js';
+import { toWireDroneRequest, toWireIncident } from './occ.js';
 
 export interface AppDeps {
   db: PrismaClient;
@@ -44,17 +52,7 @@ function toSession({ participant, incident }: Actor): Session {
   return {
     participantId: participant.id,
     kind: participant.kind,
-    incident: {
-      id: incident.id,
-      title: incident.title,
-      type: incident.type,
-      status: incident.status,
-      centerLat: incident.centerLat,
-      centerLng: incident.centerLng,
-      startedAt: incident.startedAt.toISOString(),
-      closedAt: incident.closedAt?.toISOString() ?? null,
-      ownerParticipantId: incident.ownerParticipantId,
-    },
+    incident: toWireIncident(incident),
   };
 }
 
@@ -76,22 +74,72 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
   const publish = (event: IncidentEvent) =>
     io.to(room(event.incidentId)).emit(SOCKET_EVENTS.incidentEvent, event);
 
+  const idempotencyStore: IdempotencyStore<Prisma.TransactionClient> = {
+    find: (scope, key) =>
+      db.idempotencyKey.findUnique({ where: { scope_key: { scope, key } } }),
+    save: async (tx, record) => {
+      await tx.idempotencyKey.create({
+        data: {
+          scope: record.scope,
+          key: record.key,
+          requestHash: record.requestHash,
+          statusCode: record.statusCode,
+          responseBody: record.responseBody as Prisma.InputJsonValue,
+        },
+      });
+    },
+    transaction: (fn) => db.$transaction(fn),
+  };
+
+  /** Runs one change and its ledger row inside an existing transaction. */
+  async function recordInTx<T>(
+    tx: Prisma.TransactionClient,
+    incidentId: string,
+    change: (tx: Prisma.TransactionClient) => Promise<{ result: T; event: NewEvent | null }>,
+  ): Promise<{ result: T; event: IncidentEvent | null }> {
+    const seq = await lockActiveIncident(tx, incidentId);
+    const outcome = await change(tx);
+    if (outcome.event === null) {
+      await tx.incident.update({ where: { id: incidentId }, data: { lastSeq: seq - 1 } });
+      return { result: outcome.result, event: null };
+    }
+    return { result: outcome.result, event: await writeEvent(tx, incidentId, seq, outcome.event) };
+  }
+
   /** Runs one change and its ledger row in one transaction, then broadcasts. */
   async function record<T>(
     incidentId: string,
     change: (tx: Prisma.TransactionClient) => Promise<{ result: T; event: NewEvent | null }>,
   ): Promise<T> {
-    const { result, event } = await db.$transaction(async (tx) => {
-      const seq = await lockActiveIncident(tx, incidentId);
-      const outcome = await change(tx);
-      if (outcome.event === null) {
-        await tx.incident.update({ where: { id: incidentId }, data: { lastSeq: seq - 1 } });
-        return { result: outcome.result, event: null };
-      }
-      return { result: outcome.result, event: await writeEvent(tx, incidentId, seq, outcome.event) };
-    });
+    const { result, event } = await db.$transaction((tx) => recordInTx(tx, incidentId, change));
     if (event) publish(event);
     return result;
+  }
+
+  /** Runs a creation mutation with optional transactional Idempotency-Key support. */
+  function createIdempotent<T>(
+    req: Request,
+    res: Response,
+    scope: string,
+    incidentId: string,
+    change: (tx: Prisma.TransactionClient) => Promise<{ result: T; event: NewEvent | null }>,
+  ): Promise<void> {
+    const key = readIdempotencyKey(req.headers['idempotency-key']);
+    return executeIdempotent(idempotencyStore, {
+      scope: `${scope}:${incidentId}`,
+      key,
+      rawBody: req.body,
+      work: async (tx) => {
+        const { result, event } = await recordInTx(tx, incidentId, change);
+        return {
+          statusCode: 201,
+          body: result,
+          ...(event ? { afterCommit: () => publish(event) } : {}),
+        };
+      },
+    }).then((outcome) => {
+      res.status(outcome.statusCode).json(outcome.body);
+    });
   }
 
   async function findActor(cookieHeader: string | undefined): Promise<Actor> {
@@ -151,44 +199,58 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
     entryLimit,
     route(async (req, res) => {
       const input = createIncidentInputSchema.parse(req.body);
-      const joinToken = newToken();
-      const reviewToken = newToken();
-      const actor = await db.$transaction(async (tx) => {
-        const incident = await tx.incident.create({
-          data: {
-            title: input.title,
-            type: input.type,
-            centerLat: input.centerLat,
-            centerLng: input.centerLng,
-            joinTokenHash: hashToken(joinToken),
-            reviewTokenHash: hashToken(reviewToken),
-            lastSeq: 1,
+      const key = readIdempotencyKey(req.headers['idempotency-key']);
+      const outcome = await executeIdempotent<Prisma.TransactionClient, CreateIncidentResult>(
+        idempotencyStore,
+        {
+          scope: 'POST:/api/incidents',
+          key,
+          rawBody: req.body,
+          work: async (tx) => {
+            const joinToken = newToken();
+            const reviewToken = newToken();
+            const incident = await tx.incident.create({
+              data: {
+                title: input.title,
+                type: input.type,
+                centerLat: input.centerLat,
+                centerLng: input.centerLng,
+                joinTokenHash: hashToken(joinToken),
+                reviewTokenHash: hashToken(reviewToken),
+                lastSeq: 1,
+                version: 1,
+              },
+            });
+            const participant = await tx.participant.create({
+              data: {
+                incidentId: incident.id,
+                displayName: input.ownerName,
+                orgRole: input.ownerOrgRole,
+                kind: 'OWNER',
+              },
+            });
+            const owned = await tx.incident.update({
+              where: { id: incident.id },
+              data: { ownerParticipantId: participant.id },
+            });
+            await writeEvent(tx, incident.id, 1, {
+              type: 'INCIDENT_STARTED',
+              actorId: participant.id,
+              entityId: incident.id,
+              lat: input.centerLat,
+              lng: input.centerLng,
+              payload: { title: input.title, version: owned.version },
+            });
+            return {
+              statusCode: 201,
+              body: { session: toSession({ participant, incident: owned }), joinToken, reviewToken },
+            };
           },
-        });
-        const participant = await tx.participant.create({
-          data: {
-            incidentId: incident.id,
-            displayName: input.ownerName,
-            orgRole: input.ownerOrgRole,
-            kind: 'OWNER',
-          },
-        });
-        const owned = await tx.incident.update({
-          where: { id: incident.id },
-          data: { ownerParticipantId: participant.id },
-        });
-        await writeEvent(tx, incident.id, 1, {
-          type: 'INCIDENT_STARTED',
-          actorId: participant.id,
-          entityId: incident.id,
-          lat: input.centerLat,
-          lng: input.centerLng,
-          payload: { title: input.title },
-        });
-        return { participant, incident: owned };
-      });
-      res.setHeader('Set-Cookie', sessions.cookie({ sub: actor.participant.id, inc: actor.incident.id }));
-      res.status(201).json({ session: toSession(actor), joinToken, reviewToken });
+        },
+      );
+      const { session } = outcome.body;
+      res.setHeader('Set-Cookie', sessions.cookie({ sub: session.participantId, inc: session.incident.id }));
+      res.status(outcome.statusCode).json(outcome.body);
     }),
   );
 
@@ -249,7 +311,7 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
     '/api/hazards',
     authed(async ({ participant, incident }, req, res) => {
       const input = createHazardInputSchema.parse(req.body);
-      const id = await record(incident.id, async (tx) => {
+      await createIdempotent(req, res, 'POST:/api/hazards', incident.id, async (tx) => {
         const pin = await tx.mapAnnotation.create({
           data: {
             incidentId: incident.id,
@@ -261,7 +323,7 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
           },
         });
         return {
-          result: pin.id,
+          result: { id: pin.id },
           event: {
             type: 'PIN_CREATED',
             actorId: participant.id,
@@ -272,7 +334,6 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
           },
         };
       });
-      res.status(201).json({ id });
     }),
   );
 
@@ -280,23 +341,28 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
     '/api/look-requests',
     authed(async ({ participant, incident }, req, res) => {
       const input = createLookRequestInputSchema.parse(req.body);
-      const id = await record(incident.id, async (tx) => {
+      await createIdempotent(req, res, 'POST:/api/look-requests', incident.id, async (tx) => {
         const created = await tx.droneRequest.create({
-          data: { ...input, incidentId: incident.id, requestedById: participant.id, mode: 'LOOK_AT_POINT' },
+          data: {
+            ...input,
+            incidentId: incident.id,
+            requestedById: participant.id,
+            mode: 'LOOK_AT_POINT',
+            version: 1,
+          },
         });
         return {
-          result: created.id,
+          result: { id: created.id, version: created.version },
           event: {
             type: 'DRONE_LOOK_REQUESTED',
             actorId: participant.id,
             entityId: created.id,
             lat: input.lat,
             lng: input.lng,
-            payload: { note: input.note, status: created.status },
+            payload: { note: input.note, status: created.status, version: created.version },
           },
         };
       });
-      res.status(201).json({ id });
     }),
   );
 
@@ -304,28 +370,42 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
     '/api/look-requests/:id',
     authed(async (actor, req, res) => {
       requireRole(actor, 'OWNER', 'OPERATOR');
-      const { status } = updateLookRequestInputSchema.parse(req.body);
+      const { status, expectedVersion } = updateLookRequestInputSchema.parse(req.body);
       const id = z.string().parse(req.params['id']);
-      await record(actor.incident.id, async (tx) => {
+      const updated = await record(actor.incident.id, async (tx) => {
         const current = await tx.droneRequest.findFirst({
           where: { id, incidentId: actor.incident.id },
         });
         if (!current) throw new HttpError(404, 'Request not found');
+        const targetVersion = expectedVersion ?? current.version;
+        if (current.version !== targetVersion) {
+          throw versionConflictError(current.version, toWireDroneRequest(current));
+        }
         if (nextLookRequestStatus(current.status) !== status) {
           throw new HttpError(409, `Cannot move from ${current.status} to ${status}`);
         }
-        await tx.droneRequest.update({ where: { id }, data: { status } });
+        const { count } = await tx.droneRequest.updateMany({
+          where: { id, incidentId: actor.incident.id, version: targetVersion },
+          data: { status, version: { increment: 1 } },
+        });
+        if (count === 0) {
+          const latest = await tx.droneRequest.findFirstOrThrow({
+            where: { id, incidentId: actor.incident.id },
+          });
+          throw versionConflictError(latest.version, toWireDroneRequest(latest));
+        }
+        const nextVersion = targetVersion + 1;
         return {
-          result: id,
+          result: { id, version: nextVersion },
           event: {
             type: 'DRONE_LOOK_UPDATED',
             actorId: actor.participant.id,
             entityId: id,
-            payload: { status },
+            payload: { status, version: nextVersion },
           },
         };
       });
-      res.json({ id });
+      res.json(updated);
     }),
   );
 
@@ -333,12 +413,12 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
     '/api/broadcasts',
     authed(async ({ participant, incident }, req, res) => {
       const input = createBroadcastInputSchema.parse(req.body);
-      const id = await record(incident.id, async (tx) => {
+      await createIdempotent(req, res, 'POST:/api/broadcasts', incident.id, async (tx) => {
         const message = await tx.message.create({
           data: { ...input, incidentId: incident.id, senderId: participant.id, channel: 'BROADCAST' },
         });
         return {
-          result: message.id,
+          result: { id: message.id },
           event: {
             type: 'MESSAGE_SENT',
             actorId: participant.id,
@@ -347,7 +427,6 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
           },
         };
       });
-      res.status(201).json({ id });
     }),
   );
 
@@ -383,27 +462,46 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure }: AppDeps) 
 
   app.post(
     '/api/incident/close',
-    authed(async (actor, _req, res) => {
+    authed(async (actor, req, res) => {
       requireRole(actor, 'OWNER');
+      const { expectedVersion } = closeIncidentInputSchema.parse(req.body ?? {});
       const { id } = actor.incident;
-      await record(id, async (tx) => {
-        await tx.incident.update({ where: { id }, data: { status: 'CLOSED', closedAt: new Date() } });
-        return {
-          result: id,
-          event: { type: 'INCIDENT_CLOSED', actorId: actor.participant.id, entityId: id, payload: {} },
-        };
+      const result = await db.$transaction(async (tx) => {
+        const existing = await tx.incident.findUniqueOrThrow({ where: { id } });
+        const targetVersion = expectedVersion ?? existing.version;
+        if (expectedVersion !== undefined && existing.version !== targetVersion) {
+          throw versionConflictError(existing.version, toWireIncident(existing));
+        }
+        const seq = await lockActiveIncident(tx, id);
+        const { count } = await tx.incident.updateMany({
+          where: { id, status: 'ACTIVE', version: targetVersion },
+          data: { status: 'CLOSED', closedAt: new Date(), version: { increment: 1 } },
+        });
+        if (count === 0) {
+          const latest = await tx.incident.findUniqueOrThrow({ where: { id } });
+          throw versionConflictError(latest.version, toWireIncident(latest));
+        }
+        const nextVersion = targetVersion + 1;
+        const event = await writeEvent(tx, id, seq, {
+          type: 'INCIDENT_CLOSED',
+          actorId: actor.participant.id,
+          entityId: id,
+          payload: { version: nextVersion },
+        });
+        return { result: { id, version: nextVersion }, event };
       });
+      publish(result.event);
       await redis.set(revokedKey(id), '1');
       for (const socket of await io.in(room(id)).fetchSockets()) {
         if (socket.data.participantId !== actor.participant.id) socket.disconnect(true);
       }
-      res.json({ id });
+      res.json(result.result);
     }),
   );
 
   app.use(
     (err: unknown, _req: Request, res: Response, _next: express.NextFunction): void => {
-      if (err instanceof HttpError) res.status(err.status).json({ error: err.message });
+      if (err instanceof HttpError) res.status(err.status).json(err.body ?? { error: err.message });
       else if (err instanceof z.ZodError) res.status(400).json({ error: 'Invalid request' });
       else if (err instanceof SyntaxError) res.status(400).json({ error: 'Invalid JSON' });
       else {

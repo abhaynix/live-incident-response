@@ -10,6 +10,9 @@ export const SOCKET_EVENTS = {
 } as const;
 
 export const EVENTS_PAGE_SIZE = 500;
+export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
+export const IDEMPOTENCY_MISMATCH_ERROR = 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH';
+export const VERSION_CONFLICT_ERROR = 'VERSION_CONFLICT';
 
 export const createHazardInputSchema = z.strictObject({
   label: z.string().trim().min(1).max(120),
@@ -33,6 +36,18 @@ export function nextLookRequestStatus(current: LookRequestStatus): LookRequestSt
 
 export const updateLookRequestInputSchema = z.strictObject({
   status: z.enum(['ACKNOWLEDGED', 'ON_TARGET', 'COMPLETED']),
+  expectedVersion: z.int().positive().optional(),
+});
+
+export const closeIncidentInputSchema = z.strictObject({
+  expectedVersion: z.int().positive().optional(),
+});
+
+export const versionConflictSchema = z.strictObject({
+  error: z.literal(VERSION_CONFLICT_ERROR),
+  message: z.string(),
+  currentVersion: z.int().positive(),
+  current: z.record(z.string(), z.unknown()),
 });
 
 export const createBroadcastInputSchema = z.strictObject({
@@ -53,10 +68,16 @@ export const createIncidentResultSchema = z.strictObject({
 });
 
 export const eventPageSchema = z.strictObject({ events: z.array(incidentEventSchema) });
-export const entityResultSchema = z.strictObject({ id: idSchema });
+export const entityResultSchema = z.strictObject({
+  id: idSchema,
+  version: z.int().positive().optional(),
+});
 
 export type CreateHazardInput = z.infer<typeof createHazardInputSchema>;
 export type CreateLookRequestInput = z.infer<typeof createLookRequestInputSchema>;
+export type UpdateLookRequestInput = z.infer<typeof updateLookRequestInputSchema>;
+export type CloseIncidentInput = z.infer<typeof closeIncidentInputSchema>;
 export type CreateBroadcastInput = z.infer<typeof createBroadcastInputSchema>;
+export type VersionConflict = z.infer<typeof versionConflictSchema>;
 export type Session = z.infer<typeof sessionSchema>;
 export type CreateIncidentResult = z.infer<typeof createIncidentResultSchema>;

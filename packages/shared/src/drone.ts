@@ -8,6 +8,7 @@ const droneRequestBase = {
   note: z.string().max(500).nullable(),
   status: z.enum(['PENDING', 'ACKNOWLEDGED', 'ON_TARGET', 'COMPLETED']),
   assignedDroneId: idSchema.nullable(),
+  version: z.int().positive(),
   createdAt: isoDateTimeSchema,
 };
 
