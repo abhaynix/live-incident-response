@@ -2,18 +2,12 @@ import type { IncidentEvent, Session } from '@lir/shared';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from './api.js';
 import { demoIncident } from './simulator/payloads.js';
+import { ConnectionPill } from './sync/ConnectionPill.js';
 import { orderedEvents } from './sync/eventLog.js';
-import { useIncidentFeed, type LinkState } from './sync/useIncidentFeed.js';
+import { useIncidentFeed } from './sync/useIncidentFeed.js';
 
 const simulatorEnabled = import.meta.env['VITE_ENABLE_SIMULATOR'] === 'true';
 const SimulatorPanel = lazy(() => import('./simulator/SimulatorPanel.js'));
-
-const LINK_LABEL: Record<LinkState, string> = {
-  connected: 'Connected',
-  reconnecting: 'Reconnecting...',
-  offline: 'Offline',
-  'test-outage': 'Disconnected (5s)',
-};
 
 const joinToken = new URLSearchParams(window.location.search).get('join');
 
@@ -78,7 +72,7 @@ export function App() {
 }
 
 function Incident({ session, invite }: { session: Session; invite: string | null }) {
-  const { log, link, recovered, simulateOutage } = useIncidentFeed();
+  const { log, status, attempt, recovered, lastSeenSeq, simulateOutage } = useIncidentFeed();
   const [error, setError] = useState<string | null>(null);
   const events = orderedEvents(log);
   const closed =
@@ -96,9 +90,12 @@ function Incident({ session, invite }: { session: Session; invite: string | null
     <>
       <header>
         <strong>{session.incident.title}</strong>
-        <span className={`pill ${link}`} role="status">
-          {LINK_LABEL[link]}
-        </span>
+        <ConnectionPill
+          status={status}
+          attempt={attempt}
+          recovered={recovered}
+          initial={lastSeenSeq === 0}
+        />
         <span>{events.length} events</span>
         {session.kind === 'OWNER' && !closed && (
           <button type="button" onClick={run(api.closeIncident)}>
@@ -110,7 +107,7 @@ function Incident({ session, invite }: { session: Session; invite: string | null
             <SimulatorPanel
               session={session}
               events={events}
-              link={link}
+              status={status}
               onSimulateOutage={simulateOutage}
             />
           </Suspense>
@@ -118,7 +115,6 @@ function Incident({ session, invite }: { session: Session; invite: string | null
       </header>
       <main>
         {closed && <p className="banner">Incident closed. Records are read-only.</p>}
-        {recovered !== null && <p role="note">Recovered {recovered} events after reconnect.</p>}
         {invite && (
           <p>
             Invite link: <code>{invite}</code>

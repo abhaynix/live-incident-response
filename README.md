@@ -33,7 +33,8 @@ Writes go over REST. The server pushes each committed event over Socket.IO to th
 
 * Each write locks the incident row, changes state and appends to the ledger in one transaction. `seq` follows commit order and has no gaps. The cost: writes for one incident run one at a time.
 * A database trigger rejects `UPDATE` and `DELETE` on the ledger.
-* The client keeps the highest contiguous `seq` and asks for later events after a reconnect. Merging by `seq` makes overlap between push and replay harmless.
+* The client keeps the highest contiguous `seq` (`lastSeenSeq`) and replays later events, page by page, after a reconnect or when a live event skips a number. Live events that arrive during a replay are buffered, then merged by `seq`.
+* The header pill shows the sync state: `Live`, `Reconnecting (attempt N)`, `Syncing missed events`, `Synced (+N events)` or `Offline`. Reconnects use exponential backoff from 0.5 s to 10 s with jitter.
 * Sessions are `HttpOnly`, `SameSite=Strict` JWT cookies for one incident. The incident id comes only from the token. One browser profile holds one session.
 * Closing an incident rejects every write, sets a Redis revocation key and disconnects non-owner sockets. The owner keeps read access.
 * A repeated ACK writes nothing. Other creates have no idempotency key, so a retry can create a duplicate.

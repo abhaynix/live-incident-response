@@ -18,10 +18,10 @@ const event = (seq: number): IncidentEvent => ({
 describe('mergeEvents', () => {
   it('holds the cursor at a gap and advances when replay fills it', () => {
     const live = mergeEvents(emptyLog, [event(1), event(4)]);
-    expect(live.cursor).toBe(1);
+    expect(live.lastSeenSeq).toBe(1);
     expect(hasGap(live)).toBe(true);
     const synced = mergeEvents(live, [event(2), event(3), event(4)]);
-    expect(synced.cursor).toBe(4);
+    expect(synced.lastSeenSeq).toBe(4);
     expect(orderedEvents(synced).map((e) => e.seq)).toEqual([1, 2, 3, 4]);
   });
 
