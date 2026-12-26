@@ -2,117 +2,121 @@ import { incidentEventSchema, EVENTS_PAGE_SIZE, SOCKET_EVENTS } from '@lir/share
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { api, ApiError } from '../api.js';
-import { emptyLog, hasGap, mergeEvents, type EventLog } from './eventLog.js';
-
-export type LinkState = 'connected' | 'reconnecting' | 'offline' | 'test-outage';
+import { createSyncEngine, initialSyncState } from './syncEngine.js';
 
 export const OUTAGE_MS = 5_000;
 
+const BACKOFF = {
+  reconnection: true,
+  reconnectionDelay: 500,
+  reconnectionDelayMax: 10_000,
+  randomizationFactor: 0.5,
+};
+
+const isLockout = (err: unknown) =>
+  err instanceof ApiError && (err.status === 401 || err.status === 403);
+
 export function useIncidentFeed() {
-  const [log, setLog] = useState<EventLog>(emptyLog);
-  const [link, setLink] = useState<LinkState>('reconnecting');
-  const [recovered, setRecovered] = useState<number | null>(null);
-  const logRef = useRef(emptyLog);
-  const socketRef = useRef<Socket | null>(null);
-  const outageRef = useRef<number | null>(null);
+  const [state, setState] = useState(initialSyncState);
+  const outageRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    const socket: Socket = io({ ...BACKOFF, autoConnect: false });
+    const engine = createSyncEngine({
+      fetchPage: api.events,
+      pageSize: EVENTS_PAGE_SIZE,
+      isLockout,
+      onChange: setState,
+    });
     let disposed = false;
-    let syncing: Promise<void> | null = null;
-    let connectedBefore = false;
-    const socket = io({ autoConnect: false });
-    socketRef.current = socket;
+    let rejections = 0;
+    let rejectedTimer: number | undefined;
+    let outageTimer: number | undefined;
 
-    const apply = (events: Parameters<typeof mergeEvents>[1]) => {
-      logRef.current = mergeEvents(logRef.current, events);
-      setLog(logRef.current);
-    };
+    const dropped = () => (navigator.onLine ? engine.reconnecting() : engine.offline());
 
-    const pull = async () => {
-      for (;;) {
-        const page = await api.events(logRef.current.cursor);
+    /** socket.io does not retry a rejected handshake, so find out why and act. */
+    const handleRejection = async () => {
+      try {
+        await api.events(Number.MAX_SAFE_INTEGER);
+      } catch (err) {
         if (disposed) return;
-        apply(page);
-        if (page.length < EVENTS_PAGE_SIZE) return;
+        if (isLockout(err)) return engine.lockOut();
       }
-    };
-
-    const sync = () => {
-      syncing ??= pull()
-        .catch((err: unknown) => {
-          console.error('event sync failed', err);
-          if (!disposed && !(err instanceof ApiError && err.status === 403)) setLink('reconnecting');
-        })
-        .finally(() => {
-          syncing = null;
-        });
-      return syncing;
+      if (disposed) return;
+      const delay = Math.min(
+        BACKOFF.reconnectionDelayMax,
+        BACKOFF.reconnectionDelay * 2 ** rejections,
+      );
+      rejections += 1;
+      engine.attempt(rejections);
+      rejectedTimer = window.setTimeout(() => socket.connect(), delay * (0.5 + Math.random()));
     };
 
     socket.on('connect', () => {
-      const before = logRef.current.bySeq.size;
-      const isReconnect = connectedBefore;
-      connectedBefore = true;
-      // An in-flight pull can predate this connection, so pull again after it.
-      void sync()
-        .then(sync)
-        .then(() => {
-          if (disposed || !socket.connected) return;
-          setLink('connected');
-          if (isReconnect) setRecovered(logRef.current.bySeq.size - before);
-        });
+      rejections = 0;
+      engine.connected();
     });
     socket.on('disconnect', (reason) => {
-      if (outageRef.current !== null) return;
       // The server ends the session on close and does not expect a retry.
-      setLink(reason === 'io server disconnect' ? 'offline' : 'reconnecting');
+      if (reason === 'io server disconnect') engine.lockOut();
+      else dropped();
     });
     socket.on('connect_error', () => {
-      if (outageRef.current === null) setLink(navigator.onLine ? 'reconnecting' : 'offline');
+      dropped();
+      if (!socket.active) void handleRejection();
     });
+    socket.io.on('reconnect_attempt', (attempt) => engine.attempt(attempt));
     socket.on(SOCKET_EVENTS.incidentEvent, (raw: unknown) => {
       const parsed = incidentEventSchema.safeParse(raw);
       if (!parsed.success) {
         console.error('invalid event from server', parsed.error);
         return;
       }
-      apply([parsed.data]);
-      // The final event before a server disconnect arrives here, so no pull is needed for it.
-      if (hasGap(logRef.current)) void sync();
+      engine.receive(parsed.data);
     });
 
-    const goOffline = () => setLink('offline');
-    const goOnline = () => setLink(socket.connected ? 'connected' : 'reconnecting');
+    const goOffline = () => engine.offline();
+    const goOnline = () => (socket.connected ? engine.connected() : engine.reconnecting());
     window.addEventListener('offline', goOffline);
     window.addEventListener('online', goOnline);
+
+    /**
+     * Demo outage: drop the transport and leave the client no transport to use, so its
+     * real backoff runs and fails until the outage ends.
+     */
+    outageRef.current = () => {
+      if (!socket.connected || outageTimer !== undefined) return;
+      const transports = socket.io.opts.transports ?? ['polling', 'websocket'];
+      socket.io.opts.transports = [];
+      outageTimer = window.setTimeout(() => {
+        outageTimer = undefined;
+        socket.io.opts.transports = transports;
+        // Skip the rest of the pending backoff delay.
+        socket.disconnect();
+        socket.connect();
+      }, OUTAGE_MS);
+      socket.io.engine.close();
+    };
+
     socket.connect();
 
     return () => {
       disposed = true;
+      outageRef.current = null;
       window.removeEventListener('offline', goOffline);
       window.removeEventListener('online', goOnline);
-      if (outageRef.current !== null) window.clearTimeout(outageRef.current);
-      outageRef.current = null;
+      window.clearTimeout(outageTimer);
+      window.clearTimeout(rejectedTimer);
+      engine.dispose();
       socket.removeAllListeners();
+      socket.io.off('reconnect_attempt');
       socket.disconnect();
     };
   }, []);
 
-  /** Cuts the transport, holds it down, then lets the client connect again and replay. */
-  const simulateOutage = useCallback(() => {
-    const socket = socketRef.current;
-    if (!socket?.connected || outageRef.current !== null) return;
-    setRecovered(null);
-    setLink('test-outage');
-    socket.io.reconnection(false);
-    outageRef.current = window.setTimeout(() => {
-      outageRef.current = null;
-      setLink('reconnecting');
-      socket.io.reconnection(true);
-      socket.connect();
-    }, OUTAGE_MS);
-    socket.io.engine.close();
-  }, []);
+  const simulateOutage = useCallback(() => outageRef.current?.(), []);
+  const { log, status, attempt, recovered } = state;
 
-  return { log, link, recovered, simulateOutage };
+  return { log, status, attempt, recovered, lastSeenSeq: log.lastSeenSeq, simulateOutage };
 }

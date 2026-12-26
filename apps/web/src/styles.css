@@ -4,9 +4,15 @@ main { padding: 0.75rem; }
 button, input, select { min-height: 44px; font: inherit; padding: 0 0.75rem; }
 form { display: grid; gap: 0.5rem; max-width: 22rem; }
 code { overflow-wrap: anywhere; }
-.pill { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.85rem; background: #7a5b00; }
-.pill.connected { background: #14602e; }
-.pill.offline, .pill.test-outage { background: #8c1d18; }
+.pill { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.25rem 0.6rem; border: 1px solid #343c47; border-radius: 999px; font-size: 0.85rem; transition: background-color 0.2s; }
+.dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: currentColor; }
+.pill.live .dot, .pill.synced .dot { background: #34c759; }
+.pill.synced { background: #14602e; border-color: #34c759; }
+.pill.reconnecting .dot { background: #ffb020; animation: pulse 1.2s ease-in-out infinite; }
+.pill.syncing .dot { background: #4c9dff; animation: pulse 1.2s ease-in-out infinite; }
+.pill.offline .dot { background: #ff5a52; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
 .banner { background: #8c1d18; padding: 0.75rem; }
 .sim { margin-left: auto; position: relative; }
 .sim-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); display: grid; gap: 0.5rem; width: min(18rem, 90vw); padding: 0.75rem; background: #262d36; border-radius: 8px; }

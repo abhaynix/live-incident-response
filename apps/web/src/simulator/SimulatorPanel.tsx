@@ -1,7 +1,8 @@
 import type { IncidentEvent, Session } from '@lir/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { OUTAGE_MS, type LinkState } from '../sync/useIncidentFeed.js';
+import type { SyncStatus } from '../sync/syncEngine.js';
+import { OUTAGE_MS } from '../sync/useIncidentFeed.js';
 import { createStep } from './actions.js';
 import { hazard } from './payloads.js';
 import { startStorm, STORM_CAP, STORM_RATES, type StormRate } from './storm.js';
@@ -9,11 +10,11 @@ import { startStorm, STORM_CAP, STORM_RATES, type StormRate } from './storm.js';
 interface Props {
   session: Session;
   events: readonly IncidentEvent[];
-  link: LinkState;
+  status: SyncStatus;
   onSimulateOutage: () => void;
 }
 
-export default function SimulatorPanel({ session, events, link, onSimulateOutage }: Props) {
+export default function SimulatorPanel({ session, events, status, onSimulateOutage }: Props) {
   const [open, setOpen] = useState(false);
   const [rate, setRate] = useState<StormRate>(1);
   const [running, setRunning] = useState(false);
@@ -93,7 +94,7 @@ export default function SimulatorPanel({ session, events, link, onSimulateOutage
           <p>
             Storm events: {sent}/{STORM_CAP}
           </p>
-          <button type="button" disabled={link !== 'connected'} onClick={onSimulateOutage}>
+          <button type="button" disabled={status !== 'CONNECTED'} onClick={onSimulateOutage}>
             Simulate disconnect ({OUTAGE_MS / 1000}s)
           </button>
           {error && <p role="alert">{error}</p>}
