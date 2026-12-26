@@ -12,9 +12,12 @@ interface Props {
   events: readonly IncidentEvent[];
   status: SyncStatus;
   onSimulateOutage: () => void;
+  onNotice?: (message: string) => void;
 }
 
-export default function SimulatorPanel({ session, events, status, onSimulateOutage }: Props) {
+const CONFLICT_NOTICE = 'Updated by another operator — synced to latest state';
+
+export default function SimulatorPanel({ session, events, status, onSimulateOutage, onNotice }: Props) {
   const [open, setOpen] = useState(false);
   const [rate, setRate] = useState<StormRate>(1);
   const [running, setRunning] = useState(false);
@@ -55,7 +58,9 @@ export default function SimulatorPanel({ session, events, status, onSimulateOuta
     setRunning(true);
     storm.current = startStorm({
       rate,
-      step: createStep(api, () => context.current),
+      step: createStep(api, () => context.current, {
+        onConflict: () => onNotice?.(CONFLICT_NOTICE),
+      }),
       onProgress: setSent,
       onStop: () => setRunning(false),
       onError: fail,

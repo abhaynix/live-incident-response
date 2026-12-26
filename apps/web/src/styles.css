@@ -14,6 +14,7 @@ code { overflow-wrap: anywhere; }
 @keyframes pulse { 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
 .banner { background: #8c1d18; padding: 0.75rem; }
+.notice { background: #1e3a5f; border: 1px solid #4c9dff; padding: 0.6rem 0.75rem; border-radius: 6px; }
 .sim { margin-left: auto; position: relative; }
 .sim-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); display: grid; gap: 0.5rem; width: min(18rem, 90vw); padding: 0.75rem; background: #262d36; border-radius: 8px; }
 .row { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; }

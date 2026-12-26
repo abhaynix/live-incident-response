@@ -37,10 +37,16 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('api integration', () => {
     await redis.quit();
   });
 
-  async function call(path: string, cookie = '', body?: unknown, method = body ? 'POST' : 'GET') {
+  async function call(
+    path: string,
+    cookie = '',
+    body?: unknown,
+    method = body ? 'POST' : 'GET',
+    headers: Record<string, string> = {},
+  ) {
     const res = await fetch(base + path, {
       method,
-      headers: { cookie, 'content-type': 'application/json' },
+      headers: { cookie, 'content-type': 'application/json', ...headers },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     return {
@@ -115,5 +121,49 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('api integration', () => {
     expect((await call('/api/events', owner.cookie)).status).toBe(200);
     const write = await call('/api/broadcasts', owner.cookie, { body: 'x', requiresAck: false });
     expect(write.status).toBe(403);
+  });
+
+  it('replays POSTs with the same Idempotency-Key and rejects payload mismatch with 422', async () => {
+    const { cookie } = await start();
+    const key = crypto.randomUUID();
+    const hazard = { label: 'Valve leak', severity: 'CRITICAL', lat: 18.5, lng: 73.8 };
+    const first = await call('/api/hazards', cookie, hazard, 'POST', { 'Idempotency-Key': key });
+    const replay = await call('/api/hazards', cookie, hazard, 'POST', { 'Idempotency-Key': key });
+    expect(first.status).toBe(201);
+    expect(replay.status).toBe(201);
+    expect(replay.data).toEqual(first.data);
+
+    const all = await events(cookie);
+    expect(all.filter((e) => e.type === 'PIN_CREATED')).toHaveLength(1);
+
+    const mismatch = await call(
+      '/api/hazards',
+      cookie,
+      { ...hazard, label: 'Different label' },
+      'POST',
+      { 'Idempotency-Key': key },
+    );
+    expect(mismatch.status).toBe(422);
+    expect(mismatch.data['error']).toBe('IDEMPOTENCY_KEY_PAYLOAD_MISMATCH');
+  });
+
+  it('enforces optimistic concurrency on concurrent look-request PATCHes', async () => {
+    const { cookie } = await start();
+    const look = await call('/api/look-requests', cookie, { lat: 18.5, lng: 73.8, note: 'Tank 3' });
+    expect(look.status).toBe(201);
+    expect(look.data['version']).toBe(1);
+    const path = `/api/look-requests/${String(look.data['id'])}`;
+
+    const results = await Promise.all([
+      call(path, cookie, { status: 'ACKNOWLEDGED', expectedVersion: 1 }, 'PATCH'),
+      call(path, cookie, { status: 'ACKNOWLEDGED', expectedVersion: 1 }, 'PATCH'),
+    ]);
+    const ok = results.filter((r) => r.status === 200);
+    const conflicts = results.filter((r) => r.status === 409);
+    expect(ok).toHaveLength(1);
+    expect(ok[0]?.data['version']).toBe(2);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.data['error']).toBe('VERSION_CONFLICT');
+    expect(conflicts[0]?.data['currentVersion']).toBe(2);
   });
 });

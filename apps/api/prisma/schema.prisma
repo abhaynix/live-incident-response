@@ -82,6 +82,8 @@ model Incident {
   ownerParticipantId String?
   /// Last assigned ledger sequence. Incrementing it locks the row, so seq follows commit order.
   lastSeq            Int            @default(0)
+  /// Optimistic concurrency version, incremented on every state mutation.
+  version            Int            @default(1)
 
   participants  Participant[]
   events        IncidentEvent[]
@@ -178,7 +180,21 @@ model DroneRequest {
   note                String?
   status              RequestStatus @default(PENDING)
   assignedDroneId     String?
+  /// Optimistic concurrency version, incremented on every state mutation.
+  version             Int           @default(1)
   createdAt           DateTime      @default(now())
 
   @@index([incidentId])
+}
+
+model IdempotencyKey {
+  id           String   @id @default(cuid())
+  scope        String
+  key          String
+  requestHash  String
+  statusCode   Int
+  responseBody Json
+  createdAt    DateTime @default(now())
+
+  @@unique([scope, key])
 }

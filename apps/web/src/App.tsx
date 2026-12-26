@@ -1,6 +1,6 @@
-import type { IncidentEvent, Session } from '@lir/shared';
+import { incidentSchema, type IncidentEvent, type Session } from '@lir/shared';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError } from './api.js';
+import { api, ApiError, getVersionConflict } from './api.js';
 import { demoIncident } from './simulator/payloads.js';
 import { ConnectionPill } from './sync/ConnectionPill.js';
 import { orderedEvents } from './sync/eventLog.js';
@@ -71,16 +71,32 @@ export function App() {
   return <Incident key={session.participantId} session={session} invite={invite} />;
 }
 
+const CONFLICT_NOTICE = 'Updated by another operator — synced to latest state';
+
 function Incident({ session, invite }: { session: Session; invite: string | null }) {
   const { log, status, attempt, recovered, lastSeenSeq, simulateOutage } = useIncidentFeed();
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reconciledIncident, setReconciledIncident] = useState(session.incident);
   const events = orderedEvents(log);
-  const closed =
-    session.incident.status === 'CLOSED' || events.some((e) => e.type === 'INCIDENT_CLOSED');
+  const closedEvent = events.find((e) => e.type === 'INCIDENT_CLOSED');
+  const closedEventVersion = closedEvent?.payload['version'];
+  const currentVersion =
+    typeof closedEventVersion === 'number'
+      ? Math.max(reconciledIncident.version, closedEventVersion)
+      : reconciledIncident.version;
+  const closed = reconciledIncident.status === 'CLOSED' || closedEvent !== undefined;
 
   const run = (action: () => Promise<unknown>) => () => {
     setError(null);
     action().catch((err: unknown) => {
+      const conflict = getVersionConflict(err);
+      if (conflict) {
+        const parsed = incidentSchema.safeParse(conflict.current);
+        if (parsed.success) setReconciledIncident(parsed.data);
+        setNotice(CONFLICT_NOTICE);
+        return;
+      }
       console.error(err);
       setError(err instanceof Error ? err.message : 'Request failed');
     });
@@ -98,7 +114,7 @@ function Incident({ session, invite }: { session: Session; invite: string | null
         />
         <span>{events.length} events</span>
         {session.kind === 'OWNER' && !closed && (
-          <button type="button" onClick={run(api.closeIncident)}>
+          <button type="button" onClick={run(() => api.closeIncident(currentVersion))}>
             End incident
           </button>
         )}
@@ -109,12 +125,18 @@ function Incident({ session, invite }: { session: Session; invite: string | null
               events={events}
               status={status}
               onSimulateOutage={simulateOutage}
+              onNotice={setNotice}
             />
           </Suspense>
         )}
       </header>
       <main>
         {closed && <p className="banner">Incident closed. Records are read-only.</p>}
+        {notice && (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        )}
         {invite && (
           <p>
             Invite link: <code>{invite}</code>
