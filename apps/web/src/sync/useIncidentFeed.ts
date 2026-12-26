@@ -6,6 +6,8 @@ import { createFrameDropper } from './frameDropper.js';
 import { createSyncEngine, initialSyncState } from './syncEngine.js';
 
 export const OUTAGE_MS = 5_000;
+export const RTT_INTERVAL_MS = 5_000;
+const RTT_TIMEOUT_MS = 4_000;
 
 const simulatorEnabled = import.meta.env['VITE_ENABLE_SIMULATOR'] === 'true';
 const noop = () => undefined;
@@ -22,6 +24,8 @@ const isLockout = (err: unknown) =>
 
 export function useIncidentFeed() {
   const [state, setState] = useState(initialSyncState);
+  const [rttMs, setRttMs] = useState<number | null>(null);
+  const [activeClients, setActiveClients] = useState(0);
   const outageRef = useRef<(() => () => void) | null>(null);
   const dropRef = useRef<((count: number) => void) | null>(null);
   const [dropsPending, setDropsPending] = useState(0);
@@ -40,6 +44,28 @@ export function useIncidentFeed() {
     let rejections = 0;
     let rejectedTimer: number | undefined;
     let outageTimer: number | undefined;
+    let rttTimer: number | undefined;
+
+    const stopRtt = () => {
+      window.clearInterval(rttTimer);
+      rttTimer = undefined;
+      setRttMs(null);
+    };
+
+    const measureRtt = () => {
+      if (disposed || !socket.connected) return;
+      const started = performance.now();
+      socket.timeout(RTT_TIMEOUT_MS).emit(SOCKET_EVENTS.pingRtt, Date.now(), (err: Error | null) => {
+        if (disposed || err || !socket.connected) return;
+        setRttMs(Math.max(0, Math.round(performance.now() - started)));
+      });
+    };
+
+    const startRtt = () => {
+      window.clearInterval(rttTimer);
+      measureRtt();
+      rttTimer = window.setInterval(measureRtt, RTT_INTERVAL_MS);
+    };
 
     const dropped = () => (navigator.onLine ? engine.reconnecting() : engine.offline());
 
@@ -64,17 +90,27 @@ export function useIncidentFeed() {
     socket.on('connect', () => {
       rejections = 0;
       engine.connected();
+      startRtt();
     });
     socket.on('disconnect', (reason) => {
+      stopRtt();
       // The server ends the session on close and does not expect a retry.
-      if (reason === 'io server disconnect') engine.lockOut();
-      else dropped();
+      if (reason === 'io server disconnect') {
+        setActiveClients(0);
+        engine.lockOut();
+      } else dropped();
     });
     socket.on('connect_error', () => {
+      stopRtt();
       dropped();
       if (!socket.active) void handleRejection();
     });
     socket.io.on('reconnect_attempt', (attempt) => engine.attempt(attempt));
+    socket.on(SOCKET_EVENTS.presenceCount, (count: unknown) => {
+      if (typeof count === 'number' && Number.isInteger(count) && count >= 0) {
+        setActiveClients(count);
+      }
+    });
     socket.on(SOCKET_EVENTS.incidentEvent, (raw: unknown) => {
       const parsed = incidentEventSchema.safeParse(raw);
       if (!parsed.success) {
@@ -123,6 +159,7 @@ export function useIncidentFeed() {
       window.removeEventListener('online', goOnline);
       window.clearTimeout(outageTimer);
       window.clearTimeout(rejectedTimer);
+      window.clearInterval(rttTimer);
       engine.dispose();
       socket.removeAllListeners();
       socket.io.off('reconnect_attempt');
@@ -143,6 +180,8 @@ export function useIncidentFeed() {
     attempt,
     recovered,
     lastSeenSeq: log.lastSeenSeq,
+    rttMs,
+    activeClients,
     simulateOutage,
     dropFrames,
     dropsPending,

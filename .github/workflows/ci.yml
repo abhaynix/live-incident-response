@@ -48,7 +48,7 @@ jobs:
       # web has no healthcheck, so retry until nginx answers
       - name: Verify endpoints return 200
         run: |
-          for url in http://localhost:8080/ http://localhost:8080/api/health; do
+          for url in http://localhost:8080/ http://localhost:8080/api/health http://localhost:8080/api/healthz http://localhost:8080/api/readyz; do
             code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 10 --retry-delay 2 --retry-all-errors --max-time 5 "$url")
             echo "$url -> $code"
             test "$code" = "200"

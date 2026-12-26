@@ -11,6 +11,8 @@ code { overflow-wrap: anywhere; }
 .pill.reconnecting .dot { background: #ffb020; animation: pulse 1.2s ease-in-out infinite; }
 .pill.syncing .dot { background: #4c9dff; animation: pulse 1.2s ease-in-out infinite; }
 .pill.offline .dot { background: #ff5a52; }
+.live-telemetry { font-size: 0.82rem; color: #9aa4b2; font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.seq-readout { font-size: 0.82rem; color: #9aa4b2; font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 @keyframes pulse { 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
 .banner { background: #8c1d18; padding: 0.75rem; }
