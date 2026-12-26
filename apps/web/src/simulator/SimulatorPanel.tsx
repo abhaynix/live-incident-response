@@ -18,9 +18,11 @@ interface Props {
   dropsPending: number;
   onDropFrames: (count: number) => void;
   onSimulateOutage: () => () => void;
+  onNotice?: (message: string) => void;
 }
 
 const DROP_COUNT = 2;
+const CONFLICT_NOTICE = 'Updated by another operator — synced to latest state';
 
 export default function SimulatorPanel({
   session,
@@ -30,6 +32,7 @@ export default function SimulatorPanel({
   dropsPending,
   onDropFrames,
   onSimulateOutage,
+  onNotice,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [rate, setRate] = useState<StormRate>(1);
@@ -84,7 +87,9 @@ export default function SimulatorPanel({
     setRunning(true);
     storm.current = startStorm({
       rate,
-      step: createStep(api, () => context.current),
+      step: createStep(api, () => context.current, {
+        onConflict: () => onNotice?.(CONFLICT_NOTICE),
+      }),
       onProgress: setSent,
       onStop: () => setRunning(false),
       onError: fail,

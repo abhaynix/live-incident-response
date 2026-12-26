@@ -1,6 +1,7 @@
-import type { Session } from '@lir/shared';
+import { incidentSchema, type Session } from '@lir/shared';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { api, ApiError } from './api.js';
+import { api, ApiError, getVersionConflict } from './api.js';
+import { AuditTimeline } from './audit/AuditTimeline.js';
 import { Feed } from './Feed.js';
 import { demoIncident } from './simulator/payloads.js';
 import { ConnectionPill } from './sync/ConnectionPill.js';
@@ -72,17 +73,34 @@ export function App() {
   return <Incident key={session.participantId} session={session} invite={invite} />;
 }
 
+const CONFLICT_NOTICE = 'Updated by another operator — synced to latest state';
+
 function Incident({ session, invite }: { session: Session; invite: string | null }) {
   const feed = useIncidentFeed();
   const { log, status, attempt, recovered, lastSeenSeq } = feed;
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState<'feed' | 'audit'>('feed');
+  const [reconciledIncident, setReconciledIncident] = useState(session.incident);
   const events = useMemo(() => orderedEvents(log), [log]);
-  const closed =
-    session.incident.status === 'CLOSED' || events.some((e) => e.type === 'INCIDENT_CLOSED');
+  const closedEvent = events.find((e) => e.type === 'INCIDENT_CLOSED');
+  const closedEventVersion = closedEvent?.payload['version'];
+  const currentVersion =
+    typeof closedEventVersion === 'number'
+      ? Math.max(reconciledIncident.version, closedEventVersion)
+      : reconciledIncident.version;
+  const closed = reconciledIncident.status === 'CLOSED' || closedEvent !== undefined;
 
   const run = useCallback((action: () => Promise<unknown>) => {
     setError(null);
     action().catch((err: unknown) => {
+      const conflict = getVersionConflict(err);
+      if (conflict) {
+        const parsed = incidentSchema.safeParse(conflict.current);
+        if (parsed.success) setReconciledIncident(parsed.data);
+        setNotice(CONFLICT_NOTICE);
+        return;
+      }
       console.error(err);
       setError(err instanceof Error ? err.message : 'Request failed');
     });
@@ -102,7 +120,7 @@ function Incident({ session, invite }: { session: Session; invite: string | null
         />
         <span>{events.length} events</span>
         {session.kind === 'OWNER' && !closed && (
-          <button type="button" onClick={() => run(api.closeIncident)}>
+          <button type="button" onClick={() => run(() => api.closeIncident(currentVersion))}>
             End incident
           </button>
         )}
@@ -116,19 +134,49 @@ function Incident({ session, invite }: { session: Session; invite: string | null
               dropsPending={feed.dropsPending}
               onDropFrames={feed.dropFrames}
               onSimulateOutage={feed.simulateOutage}
+              onNotice={setNotice}
             />
           </Suspense>
         )}
       </header>
       <main>
         {closed && <p className="banner">Incident closed. Records are read-only.</p>}
+        {notice && (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        )}
         {invite && (
           <p>
             Invite link: <code>{invite}</code>
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <Feed events={events} closed={closed} onAck={ack} />
+        <div className="view-toggle" role="tablist" aria-label="Workspace view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'feed'}
+            className={view === 'feed' ? 'active' : ''}
+            onClick={() => setView('feed')}
+          >
+            Live Feed
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'audit'}
+            className={view === 'audit' ? 'active' : ''}
+            onClick={() => setView('audit')}
+          >
+            Audit Timeline
+          </button>
+        </div>
+        {view === 'feed' ? (
+          <Feed events={events} closed={closed} onAck={ack} />
+        ) : (
+          <AuditTimeline incidentId={session.incident.id} events={events} />
+        )}
       </main>
     </>
   );

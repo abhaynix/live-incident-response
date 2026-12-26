@@ -14,6 +14,7 @@ export const incidentSchema = z.strictObject({
   startedAt: isoDateTimeSchema,
   closedAt: isoDateTimeSchema.nullable(),
   ownerParticipantId: idSchema.nullable(),
+  version: z.int().positive(),
 });
 
 export const createIncidentInputSchema = incidentSchema
