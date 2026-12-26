@@ -1,6 +1,7 @@
-import type { IncidentEvent, Session } from '@lir/shared';
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import type { Session } from '@lir/shared';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, ApiError } from './api.js';
+import { Feed } from './Feed.js';
 import { demoIncident } from './simulator/payloads.js';
 import { ConnectionPill } from './sync/ConnectionPill.js';
 import { orderedEvents } from './sync/eventLog.js';
@@ -72,19 +73,22 @@ export function App() {
 }
 
 function Incident({ session, invite }: { session: Session; invite: string | null }) {
-  const { log, status, attempt, recovered, lastSeenSeq, simulateOutage } = useIncidentFeed();
+  const feed = useIncidentFeed();
+  const { log, status, attempt, recovered, lastSeenSeq } = feed;
   const [error, setError] = useState<string | null>(null);
-  const events = orderedEvents(log);
+  const events = useMemo(() => orderedEvents(log), [log]);
   const closed =
     session.incident.status === 'CLOSED' || events.some((e) => e.type === 'INCIDENT_CLOSED');
 
-  const run = (action: () => Promise<unknown>) => () => {
+  const run = useCallback((action: () => Promise<unknown>) => {
     setError(null);
     action().catch((err: unknown) => {
       console.error(err);
       setError(err instanceof Error ? err.message : 'Request failed');
     });
-  };
+  }, []);
+  // Stable, so memoized feed rows are not re-rendered when other events arrive.
+  const ack = useCallback((id: string) => run(() => api.ack(id)), [run]);
 
   return (
     <>
@@ -98,7 +102,7 @@ function Incident({ session, invite }: { session: Session; invite: string | null
         />
         <span>{events.length} events</span>
         {session.kind === 'OWNER' && !closed && (
-          <button type="button" onClick={run(api.closeIncident)}>
+          <button type="button" onClick={() => run(api.closeIncident)}>
             End incident
           </button>
         )}
@@ -108,7 +112,10 @@ function Incident({ session, invite }: { session: Session; invite: string | null
               session={session}
               events={events}
               status={status}
-              onSimulateOutage={simulateOutage}
+              lastSeenSeq={lastSeenSeq}
+              dropsPending={feed.dropsPending}
+              onDropFrames={feed.dropFrames}
+              onSimulateOutage={feed.simulateOutage}
             />
           </Suspense>
         )}
@@ -121,28 +128,8 @@ function Incident({ session, invite }: { session: Session; invite: string | null
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <ol className="feed" reversed>
-          {[...events].reverse().map((event) => (
-            <li key={event.seq}>
-              <span>
-                #{event.seq} {event.type} {describe(event)}
-              </span>
-              {!closed && event.payload['requiresAck'] === true && event.entityId && (
-                <button type="button" onClick={run(() => api.ack(event.entityId ?? ''))}>
-                  ACK
-                </button>
-              )}
-            </li>
-          ))}
-        </ol>
+        <Feed events={events} closed={closed} onAck={ack} />
       </main>
     </>
   );
-}
-
-function describe({ payload }: IncidentEvent): string {
-  return ['label', 'body', 'note', 'status', 'severity', 'displayName', 'participantName', 'title']
-    .map((key) => payload[key])
-    .filter((value) => typeof value === 'string')
-    .join(' · ');
 }

@@ -15,7 +15,12 @@ code { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
 .banner { background: #8c1d18; padding: 0.75rem; }
 .sim { margin-left: auto; position: relative; }
-.sim-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); display: grid; gap: 0.5rem; width: min(18rem, 90vw); padding: 0.75rem; background: #262d36; border-radius: 8px; }
+.sim-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); display: grid; gap: 0.5rem; width: min(18rem, 90vw); max-height: 70vh; overflow-y: auto; padding: 0.75rem; background: #262d36; border-radius: 8px; }
 .row { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; }
 .feed { padding: 0; list-style: none; }
 .feed li { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; padding: 0.4rem 0; border-bottom: 1px solid #2b323c; }
+.sim-panel p { margin: 0; }
+.telemetry { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; margin: 0; padding: 0.5rem; background: #1b2027; border-radius: 6px; font-size: 0.8rem; }
+.telemetry dt { color: #9aa4b2; }
+.telemetry dd { margin: 0; font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.telemetry p { grid-column: 1 / -1; }

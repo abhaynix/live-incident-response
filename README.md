@@ -47,7 +47,10 @@ Writes go over REST. The server pushes each committed event over Socket.IO to th
 With `VITE_ENABLE_SIMULATOR=true`, the header has a **Demo Controls** button:
 
 * Spawn one hazard pin.
-* Run a storm at 1, 3 or 5 events per second. It stops at 30 events. It creates hazards, look requests and broadcasts, and the owner also advances open look requests.
+* Run a storm at 1, 5, 10 or 20 events per second. It stops at 100 events. It creates hazards, look requests and broadcasts, and the owner also advances open look requests.
+* Run the Full Chaos Drill: about 12 seconds of mixed traffic at 10 actions per second against the real API, look requests stepped to `COMPLETED` (owner or operator), and a 5 second disconnect after 4 seconds.
+* Drop the next 2 live frames on the client. The third one skips a `seq`, so the sync engine backfills the gap. Nothing shows until another event arrives.
+* Read `lastSeenSeq`, events per second and the sync state in the drawer.
 * Cut the connection for 5 seconds. Start a storm first, then watch the missed events arrive.
 
 The simulator uses the same REST API as any client. There is no reset, because the ledger is append-only. To erase all local data, run `docker compose down -v`.
