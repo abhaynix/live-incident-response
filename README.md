@@ -1,10 +1,10 @@
 # Live Incident Response
 
-Browser-based coordination for live incidents: drone operators and external responders share one picture, and old data must never look live.
+A browser app for drone operators and outside responders who work on the same live incident. Its main rule: old data must never look live.
 
 **Status: Phase 1 (foundation).** Shared contracts, the freshness engine, service skeletons and the Compose stack exist. Incident APIs, authentication, real-time transport, the drone scenario and the incident UI are not implemented yet.
 
-## System Architecture
+## System architecture
 
 ```mermaid
 flowchart LR
@@ -28,18 +28,18 @@ There is no WebSocket, SSE or data polling yet. nginx and the Vite dev server al
 
 The apps declare `@lir/shared` as a dependency but do not import it yet.
 
-## Key Engineering Decisions and Trade-offs
+## Engineering decisions and trade-offs
 
-* **One contract source.** Types come from Zod schemas, so compile-time and runtime shapes cannot drift. The cost is a build of `shared` before the apps can type check against it.
-* **Freshness is a pure function.** `evaluateFreshness` receives `nowMs` as input, so tests need no timers. Callers must supply server-aligned timestamps, or client clock skew changes the result.
-* **Explicit thresholds.** `LIVE` below 5 s, `DELAYED` from 5 s to 15 s, `STALE` above 15 s, `DISCONNECTED` after 30 s of silence, on a closed connection or on a frozen source. `UNAVAILABLE` means no source or no data. The 30 s value is a project choice that keeps `STALE` reachable.
-* **Frozen video is detected by `frameSeq`.** A repeated sequence keeps its first-seen time and is frozen after 10 s, even if the connection stays open.
-* **Open telemetry keys, closed value types.** The simulator envelope accepts any key (1 to 60 characters) with a string, number, boolean or null value. New drone types need no schema change, but nested objects are rejected.
-* **Health reflects dependencies.** `/api/health` returns 503 if PostgreSQL or Valkey fails, and Compose starts dependent services only after it passes. A dependency outage therefore marks the API unhealthy.
+* One contract source. Types come from Zod schemas, so compile-time and runtime shapes cannot drift. The cost is a build of `shared` before the apps can type check against it.
+* Freshness is a pure function. `evaluateFreshness` receives `nowMs` as input, so tests need no timers. Callers must supply server-aligned timestamps, or client clock skew changes the result.
+* Explicit thresholds. `LIVE` below 5 s, `DELAYED` from 5 s to 15 s, `STALE` above 15 s, `DISCONNECTED` after 30 s of silence, on a closed connection or on a frozen source. `UNAVAILABLE` means no source or no data. The 30 s value is a project choice that keeps `STALE` reachable.
+* Frozen video is detected by `frameSeq`. A repeated sequence keeps its first-seen time and is frozen after 10 s, even if the connection stays open.
+* Open telemetry keys, closed value types. The simulator envelope accepts any key (1 to 60 characters) with a string, number, boolean or null value. New drone types need no schema change, but nested objects are rejected.
+* Health reflects dependencies. `/api/health` returns 503 if PostgreSQL or Valkey fails, and Compose starts dependent services only after it passes. A dependency outage therefore marks the API unhealthy.
 
 Reconnect handling and idempotency are not implemented.
 
-## Quick Start (Docker)
+## Quick start (Docker)
 
 ```bash
 docker compose up --build
@@ -64,7 +64,7 @@ Compose works without a `.env` file. To change values, copy `.env.example` to `.
 | `API_PORT` | Optional, `3000` | API listen port outside Docker. Compose fixes it at `3000` and ignores this value |
 | `LOG_LEVEL` | Optional, `info` | Pino log level for API and simulator |
 
-## Local Development and Verification
+## Local development and verification
 
 Needs Node 22 or later and pnpm 10.
 
@@ -84,7 +84,7 @@ pnpm test:e2e
 
 Set `E2E_BASE_URL` to test a different address.
 
-## API and Real-Time Events
+## API and real-time events
 
 | Type | Name | Behavior |
 |---|---|---|
@@ -93,7 +93,7 @@ Set `E2E_BASE_URL` to test a different address.
 
 `packages/shared` defines the incident event types and the drone envelope. No service emits or accepts them yet.
 
-## Detailed Docs
+## Detailed docs
 
 These describe the target system, not only what exists today.
 
