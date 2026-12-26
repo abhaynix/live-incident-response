@@ -126,7 +126,7 @@ function Incident({ session, invite }: { session: Session; invite: string | null
           </span>
         )}
         <span>{events.length} events</span>
-        <span className="seq-readout" data-testid="last-seen-seq">
+        <span className="seq-readout" data-testid="header-last-seen-seq">
           seq #{lastSeenSeq}
         </span>
         {session.kind === 'OWNER' && !closed && (
