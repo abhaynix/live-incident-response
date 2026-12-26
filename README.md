@@ -1,5 +1,7 @@
 # Live Incident Response
 
+[![CI](https://github.com/abhaynix/live-incident-response/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhaynix/live-incident-response/actions/workflows/ci.yml)
+
 A browser app for drone operators and outside responders who work on the same live incident. Its main rule: old data must never look live.
 
 **Status: core API and demo simulator.** Incident creation, invite-link join, scoped sessions, hazard pins, drone look requests, broadcasts with ACK, the event ledger and replay after reconnect work. Photos, zone drawing and versioning, group and direct messages, stillness alerts, the map UI, the drone scenario and the review mode are not implemented.
