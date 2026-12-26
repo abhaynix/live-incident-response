@@ -1,4 +1,4 @@
-# Tech Stack & System Architecture (`TECH_STACK.md`)
+# Tech Stack & System Architecture (`docs/tech-stack.md`)
 
 ## 1. Architecture Philosophy
 
@@ -17,10 +17,10 @@ live-incident-response/
 ├── tests/
 │   └── e2e/                # Playwright E2E tests (network loss, freshness, lockout)
 ├── docker-compose.yml      # Postgres + Redis/Valkey + API + Web + Simulator
-├── PRD.md
-├── TECH_STACK.md
-├── AGENTS.md
-└── RULES.md
+├── docs/
+│   ├── prd.md
+│   └── tech-stack.md
+└── README.md
 ```
 
 ## 3. Technology Selections
