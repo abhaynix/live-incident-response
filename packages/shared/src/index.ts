@@ -1,5 +1,6 @@
 export * from './api.js';
 export * from './annotation.js';
+export * from './audit.js';
 export * from './common.js';
 export * from './drone.js';
 export * from './event.js';
