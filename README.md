@@ -2,6 +2,8 @@
 
 Give outside responders scoped, real-time web access to one live incident, with no account and no install. Built for the FlytBase brief: the bridge between Cockpit operators and everyone else on site.
 
+**Live demo:** https://abhay-jadhav-2xqsif-46acdb-130-210-39-252.sslip.io/
+
 [![CI](https://github.com/abhaynix/live-incident-response/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhaynix/live-incident-response/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
 ![React](https://img.shields.io/badge/React-19-149eca)
