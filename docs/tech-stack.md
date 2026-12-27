@@ -1,5 +1,7 @@
 # Tech Stack & System Architecture (`docs/tech-stack.md`)
 
+> **Target design, not the as-built system.** Tailwind, shadcn/ui, React Router, Redux, the map, media upload and the simulator ingest route listed here are not implemented. See [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## 1. Architecture Philosophy
 
 Designed for **real-time reliability, zero-friction reviewer setup (`docker compose up`), and schema flexibility** using a unified TypeScript monorepo. All domain types, Zod validators, and the 5-state Freshness Engine live in a shared package so frontend, backend, and simulator share a single source of truth.

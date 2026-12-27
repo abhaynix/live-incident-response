@@ -1,137 +1,140 @@
 # Live Incident Response
 
+Give outside responders scoped, real-time web access to one live incident, with no account and no install. Built for the FlytBase brief: the bridge between Cockpit operators and everyone else on site.
+
 [![CI](https://github.com/abhaynix/live-incident-response/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhaynix/live-incident-response/actions/workflows/ci.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
+![React](https://img.shields.io/badge/React-19-149eca)
+![Express](https://img.shields.io/badge/Express-4-444)
+![Socket.IO](https://img.shields.io/badge/Socket.IO-4-010101)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
 
-A browser app for drone operators and outside responders who work on the same live incident. Its main rule: old data must never look live.
+> **Status: core coordination loop, not the full PRD.** Join, live event sync with gap recovery, hazard pins, drone look requests, broadcast ACK, close lockout and an audit timeline work. There is **no map, no drone telemetry ingestion, no video, no photos and no freshness display**. See the [traceability matrix](docs/REQUIREMENTS_TRACEABILITY.md).
 
-**Status: core API and demo simulator.** Incident creation, invite-link join, scoped sessions, hazard pins, drone look requests, broadcasts with ACK, the event ledger and replay after reconnect work. Photos, zone drawing and versioning, group and direct messages, stillness alerts, the map UI, the drone scenario and the review mode are not implemented.
+## Problem and solution
 
-## System architecture
+| Cockpit only | This app |
+|---|---|
+| Outside crews cannot get in without an account | One invite link, then name and role |
+| Updates travel by phone and radio | Every participant gets the same ordered event stream |
+| A dropped link can leave an old screen that looks current | The header shows the link state and replays missed events |
+| The record is scattered across chats | One append-only ledger per incident, read-only after close |
+
+## Key capabilities
+
+| Capability | State | Today |
+|---|---|---|
+| Scoped access and teardown | Working | 256-bit invite token, per-incident cookie, instant lockout on close |
+| Shared live picture | Partial | Live event feed and active client count. No map, roster or boundaries |
+| Schema-free drone telemetry | Contract only | Zod schema accepts any telemetry keys. No ingest endpoint or panel |
+| Field collaboration | Partial | Hazard pins, look requests, broadcast ACK. No photos, group or direct messages |
+| 5-state freshness engine | Engine only | Implemented and unit tested. The UI does not use it yet |
+| Mobile and weak networks | Partial | Responsive UI, backoff and replay. No offline queue or bandwidth shedding |
+| Replay | Partial | Audit timeline with filters and JSON export. No scrubber or review link |
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  Browser -->|"REST, host port 8080"| Web["web: nginx + React build"]
-  Browser <-->|"Socket.IO"| Web
-  Web -->|"/api and /socket.io proxy"| API["api: Express + Socket.IO"]
-  Sim["simulator: Node"] -->|"GET /api/health every 10 s"| API
-  API -->|"Prisma"| PG[("PostgreSQL 16: state + ledger")]
-  API -->|"revocation keys"| Redis[("Valkey 8")]
+  subgraph Browsers
+    O["Owner"]
+    F["Field responder"]
+    D["Demo Controls<br/>(in-browser simulator)"]
+  end
+  O & F -->|"REST + Socket.IO"| W["web: nginx + React build"]
+  D -->|"same REST API"| W
+  W -->|"/api, /socket.io"| A["api: Express + Socket.IO"]
+  A -->|"state + append-only ledger"| P[("PostgreSQL 16")]
+  A -->|"revocation keys"| R[("Valkey 8")]
+  S["simulator container<br/>(health probe only)"] -->|"GET /api/health"| A
 ```
 
-Writes go over REST. The server pushes each committed event over Socket.IO to the incident's room.
+Writes use REST. Each write commits the state change and its ledger row in one transaction, then the server pushes the row to the incident's room. Details: [Architecture](docs/ARCHITECTURE.md).
 
-| Workspace | Contents |
-|---|---|
-| `apps/api` | Express routes, Socket.IO, Prisma schema and migration, integration tests |
-| `apps/web` | Join screen, event feed, connection pill, demo controls |
-| `apps/simulator` | Process that probes the API. No drone scenario yet |
-| `packages/shared` | Zod contracts, inferred types, freshness engine |
-| `tests/e2e` | Playwright test: disconnect, replay and close lockout |
-| `docs` | Product requirements and target design |
+## Quick start
 
-## Engineering decisions and trade-offs
-
-* Each write locks the incident row, changes state and appends to the ledger in one transaction. `seq` follows commit order and has no gaps. The cost: writes for one incident run one at a time.
-* A database trigger rejects `UPDATE` and `DELETE` on the ledger.
-* The client keeps the highest contiguous `seq` (`lastSeenSeq`) and replays later events, page by page, after a reconnect or when a live event skips a number. Live events that arrive during a replay are buffered, then merged by `seq`.
-* The header pill shows the sync state: `Live`, `Reconnecting (attempt N)`, `Syncing missed events`, `Synced (+N events)` or `Offline`. Reconnects use exponential backoff from 0.5 s to 10 s with jitter.
-* Sessions are `HttpOnly`, `SameSite=Strict` JWT cookies for one incident. The incident id comes only from the token. One browser profile holds one session.
-* Closing an incident rejects every write, sets a Redis revocation key and disconnects non-owner sockets. The owner keeps read access.
-* A repeated ACK writes nothing. Other creates have no idempotency key, so a retry can create a duplicate.
-* The freshness engine (`LIVE` below 5 s, `DELAYED` to 15 s, `STALE` above 15 s, `DISCONNECTED` after 30 s or a frame frozen 10 s) is tested but not yet used by the UI.
-* Prisma runs with `engineType = "client"` and the `pg` driver adapter, with no native query engine.
-* Rate limits are held in API memory, so they apply per instance.
-
-## Demo controls
-
-With `VITE_ENABLE_SIMULATOR=true`, the header has a **Demo Controls** button:
-
-* Spawn one hazard pin.
-* Run a storm at 1, 5, 10 or 20 events per second. It stops at 100 events. It creates hazards, look requests and broadcasts, and the owner also advances open look requests.
-* Run the Full Chaos Drill: about 12 seconds of mixed traffic at 10 actions per second against the real API, look requests stepped to `COMPLETED` (owner or operator), and a 5 second disconnect after 4 seconds.
-* Drop the next 2 live frames on the client. The third one skips a `seq`, so the sync engine backfills the gap. Nothing shows until another event arrives.
-* Read `lastSeenSeq`, events per second and the sync state in the drawer.
-* Cut the connection for 5 seconds. Start a storm first, then watch the missed events arrive.
-
-The simulator uses the same REST API as any client. There is no reset, because the ledger is append-only. To erase all local data, run `docker compose down -v`.
-
-## Quick start (Docker)
+Needs Docker with Compose.
 
 ```bash
 docker compose up --build
 ```
 
-Open http://localhost:8080 and select **Start demo incident**. Open the invite link in a private window to join as a second person.
+1. Open http://localhost:8080 and select **Start demo incident**.
+2. Copy the invite link and open it in a private window. Join with a name and role.
+3. In the first window, open **Demo Controls** and select **Full Chaos Drill**.
 
-| Service | Role | Host port |
+No `.env` file is needed. To change a value, run `cp .env.example .env`. No incident is seeded and there are no fixed demo URLs: each start creates a new one. Full script: [Demo and verification](docs/DEMO_AND_VERIFICATION.md).
+
+| Variable | Default | Purpose |
 |---|---|---|
-| `web` | nginx, static UI and API proxy | `8080` (`WEB_PORT`) |
-| `api` | Express on port 3000 | none |
-| `simulator` | API probe | none |
-| `postgres` | PostgreSQL 16, volume `pgdata` | none |
-| `redis` | Valkey 8 | none |
+| `POSTGRES_PASSWORD` | `lir_local_dev` | Database password. Applied only when the volume is first created |
+| `WEB_PORT` | `8080` | Host port for the UI |
+| `API_PORT` | `3000` | API port outside Docker. Compose fixes it at 3000 |
+| `LOG_LEVEL` | `info` | Log level for API and simulator |
+| `JWT_SECRET` | random at start | 32+ characters. If empty, sessions end when the API restarts |
+| `COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
+| `VITE_ENABLE_SIMULATOR` | `true` | Shows Demo Controls. Build-time value |
 
-Compose works without a `.env` file. To change values, copy `.env.example` to `.env`.
+### Without Docker
 
-| Variable | Required / Default | Purpose |
-|---|---|---|
-| `POSTGRES_PASSWORD` | Optional, `lir_local_dev` | Database password. Change it outside local use. PostgreSQL applies it only when `pgdata` is first created |
-| `WEB_PORT` | Optional, `8080` | Host port for the UI |
-| `API_PORT` | Optional, `3000` | API listen port outside Docker. Compose fixes it at `3000` and ignores this value |
-| `LOG_LEVEL` | Optional, `info` | Pino log level for API and simulator |
-| `JWT_SECRET` | Optional, random at start | Signs session cookies, 32 characters or more. If empty, sessions end when the API restarts |
-| `COOKIE_SECURE` | Optional, `false` | Set `true` behind HTTPS |
-| `VITE_ENABLE_SIMULATOR` | Optional, `true` | Shows Demo Controls. Build-time value: rebuild after a change |
-
-## Local development and verification
-
-Needs Node 22 or later and pnpm 10.
+Needs Node 22+, pnpm 10 and your own PostgreSQL and Redis.
 
 ```bash
 pnpm install
-pnpm check
+pnpm check   # lint, typecheck, unit tests, build
+export DATABASE_URL=postgresql://USER:PASS@localhost:5432/lir
+export REDIS_URL=redis://localhost:6379
+pnpm --filter @lir/api exec prisma migrate deploy
+pnpm --filter @lir/api dev   # terminal 1, port 3000
+pnpm --filter @lir/web dev   # terminal 2, port 5173
 ```
 
-`pnpm check` runs ESLint, a `shared` build plus type checks in all workspaces, Vitest unit tests, then the production build.
+For Demo Controls in the Vite server, put `VITE_ENABLE_SIMULATOR=true` in `.env`. With both URLs set, `pnpm --filter @lir/api test` also runs the integration tests. With the Compose stack running, `pnpm test:e2e` runs Playwright (first run: `pnpm --filter @lir/e2e exec playwright install chromium`).
 
-API integration tests need a migrated PostgreSQL and Redis. They are skipped unless both URLs are set:
+## Freshness thresholds
 
-```bash
-DATABASE_URL=... REDIS_URL=... pnpm --filter @lir/api test
-```
+From [`packages/shared/src/freshness.ts`](packages/shared/src/freshness.ts). Rules apply in this order. **The UI does not display these states yet.**
 
-End-to-end test, with the Compose stack running:
-
-```bash
-pnpm --filter @lir/e2e exec playwright install chromium   # first run only
-pnpm test:e2e
-```
-
-Set `E2E_BASE_URL` to test a different address.
-
-## API and real-time events
-
-| Method and path | Purpose |
+| State | Rule |
 |---|---|
-| `GET /api/health` | 200 or 503 |
-| `POST /api/incidents` | Start an incident, get join and review tokens |
-| `POST /api/join` | Join with an invite token |
-| `GET /api/session` | Current participant and incident |
-| `GET /api/events?after=seq` | Ledger replay, 500 per page |
-| `POST /api/hazards` | Drop a hazard pin |
-| `POST /api/look-requests`, `PATCH /api/look-requests/:id` | Request a drone look; owner or operator advances it |
-| `POST /api/broadcasts`, `POST /api/broadcasts/:id/ack` | Send and acknowledge |
-| `POST /api/incident/close` | Owner only |
+| `UNAVAILABLE` | Source not available, or never sent an update |
+| `DISCONNECTED` | Not connected, or video frame unchanged for more than 10,000 ms, or age above 30,000 ms |
+| `LIVE` | Age below 5,000 ms |
+| `DELAYED` | Age 5,000 ms to 15,000 ms |
+| `STALE` | Age above 15,000 ms, up to 30,000 ms |
 
-Socket.IO sends one event, `incident:event`, with a ledger row. The review token is stored but no endpoint accepts it yet.
+## Documentation
 
-## Detailed docs
+| File | Contents |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, freshness, recovery, security, integrity |
+| [REQUIREMENTS_TRACEABILITY.md](docs/REQUIREMENTS_TRACEABILITY.md) | Every requirement: status, files, how to verify |
+| [API_AND_EVENTS.md](docs/API_AND_EVENTS.md) | REST endpoints and Socket.IO events |
+| [SIMULATOR_INTERFACE.md](docs/SIMULATOR_INTERFACE.md) | Drone envelope contract and fault injection |
+| [DEMO_AND_VERIFICATION.md](docs/DEMO_AND_VERIFICATION.md) | 6 minute reviewer walkthrough |
+| [prd.md](docs/prd.md) | Product requirements |
+| [tech-stack.md](docs/tech-stack.md) | Original target design, not the as-built system |
 
-These describe the target system, not only what exists today.
+## Out of scope
 
-* [Product requirements](docs/prd.md)
-* [Tech stack and architecture](docs/tech-stack.md)
+* Drone flight control or mission planning
+* Permanent user accounts, organisations or fleet management
+* Native iOS or Android apps
+* Direct integration with drone hardware
+* Replacing agency radio or dispatch systems
 
-## Demo
+## Project structure
 
-<!-- TODO: Add demo GIF or screenshot here -->
+```text
+.
+├── apps
+│   ├── api          Express, Socket.IO, Prisma schema and migrations
+│   ├── web          React UI, sync engine, Demo Controls
+│   └── simulator    API health probe (no drone scenario yet)
+├── packages/shared  Zod contracts, types, freshness engine, audit metrics
+├── tests/e2e        Playwright specs
+├── docker           nginx config
+├── docs
+├── docker-compose.yml
+└── Dockerfile
+```
