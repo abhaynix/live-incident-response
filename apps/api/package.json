@@ -10,6 +10,7 @@
     "start": "prisma migrate deploy && node dist/index.js",
     "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
+    "bughunt": "node oracle/run.mjs",
     "db:migrate": "prisma migrate dev"
   },
   "dependencies": {

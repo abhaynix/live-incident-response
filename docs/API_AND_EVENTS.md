@@ -37,7 +37,7 @@ The `lir_session` cookie is set by create and join. **Session** means any partic
 | `POST /api/broadcasts/:id/ack` | Session | 200 | 401, 403, 404 |
 | `POST /api/incident/close` | Owner | 200 | 400, 401, 403, 409 |
 
-The three create routes (hazards, look requests, broadcasts) and incident create accept `Idempotency-Key` (1 to 200 characters).
+Join, incident create and the three create routes (hazards, look requests, broadcasts) accept `Idempotency-Key` (1 to 200 characters).
 
 ## Examples
 

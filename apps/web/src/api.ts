@@ -69,8 +69,10 @@ export const api = {
   session: async () => sessionSchema.parse(await request('/api/session')),
   createIncident: async (input: CreateIncidentInput, idempotencyKey = newIdempotencyKey()) =>
     createIncidentResultSchema.parse(await request('/api/incidents', 'POST', input, idempotencyKey)),
-  join: async (joinToken: string, displayName: string, orgRole: string) =>
-    sessionSchema.parse(await request('/api/join', 'POST', { joinToken, displayName, orgRole })),
+  join: async (joinToken: string, displayName: string, orgRole: string, idempotencyKey?: string) =>
+    sessionSchema.parse(
+      await request('/api/join', 'POST', { joinToken, displayName, orgRole }, idempotencyKey),
+    ),
   events: async (after: number) =>
     eventPageSchema.parse(await request(`/api/events?after=${after}`)).events,
   createHazard: (input: CreateHazardInput, idempotencyKey = newIdempotencyKey()) =>

@@ -22,6 +22,7 @@ import type { Redis } from 'ioredis';
 import type { Logger } from 'pino';
 import { Server } from 'socket.io';
 import { z } from 'zod';
+import type { BugId } from './bugs.js';
 import { createSessions, hashToken, newToken } from './auth.js';
 import { HttpError, versionConflictError } from './errors.js';
 import {
@@ -40,6 +41,8 @@ export interface AppDeps {
   jwtSecret: string;
   cookieSecure: boolean;
   readyzTimeoutMs?: number;
+  /** Deliberate defects. Empty in normal use. */
+  bugs?: ReadonlySet<BugId>;
 }
 
 interface Actor {
@@ -58,7 +61,7 @@ function toSession({ participant, incident }: Actor): Session {
   };
 }
 
-export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeoutMs }: AppDeps) {
+export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeoutMs, bugs = new Set() }: AppDeps) {
   const sessions = createSessions(jwtSecret, cookieSecure);
   const app = express();
   const server = createServer(app);
@@ -289,27 +292,43 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeo
         where: { joinTokenHash: hashToken(input.joinToken) },
       });
       if (!incident) throw new HttpError(404, 'Invite link is not valid');
-      const participant = await record(incident.id, async (tx) => {
-        const created = await tx.participant.create({
-          data: {
-            incidentId: incident.id,
-            displayName: input.displayName,
-            orgRole: input.orgRole,
-            kind: input.kind,
-          },
-        });
-        return {
-          result: created,
-          event: {
-            type: 'PARTICIPANT_JOINED',
-            actorId: created.id,
-            entityId: created.id,
-            payload: { displayName: created.displayName, orgRole: created.orgRole },
-          },
-        };
+      const key = bugs.has('duplicate-join')
+        ? null
+        : readIdempotencyKey(req.headers['idempotency-key']);
+      const outcome = await executeIdempotent<Prisma.TransactionClient, Session>(idempotencyStore, {
+        scope: `POST:/api/join:${incident.id}`,
+        key,
+        rawBody: req.body,
+        work: async (tx) => {
+          const { result, event } = await recordInTx(tx, incident.id, async () => {
+            const created = await tx.participant.create({
+              data: {
+                incidentId: incident.id,
+                displayName: input.displayName,
+                orgRole: input.orgRole,
+                kind: input.kind,
+              },
+            });
+            return {
+              result: created,
+              event: {
+                type: 'PARTICIPANT_JOINED',
+                actorId: created.id,
+                entityId: created.id,
+                payload: { displayName: created.displayName, orgRole: created.orgRole },
+              },
+            };
+          });
+          return {
+            statusCode: 201,
+            body: toSession({ participant: result, incident }),
+            ...(event ? { afterCommit: () => publish(event) } : {}),
+          };
+        },
       });
-      res.setHeader('Set-Cookie', sessions.cookie({ sub: participant.id, inc: incident.id }));
-      res.status(201).json(toSession({ participant, incident }));
+      const session = outcome.body;
+      res.setHeader('Set-Cookie', sessions.cookie({ sub: session.participantId, inc: incident.id }));
+      res.status(outcome.statusCode).json(session);
     }),
   );
 
@@ -325,7 +344,10 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeo
     authed(async ({ incident }, req, res) => {
       const after = z.coerce.number().int().nonnegative().default(0).parse(req.query['after']);
       const rows = await db.incidentEvent.findMany({
-        where: { incidentId: incident.id, seq: { gt: after } },
+        where: {
+          incidentId: incident.id,
+          seq: { gt: bugs.has('replay-skips-event') && after > 0 ? after + 1 : after },
+        },
         orderBy: { seq: 'asc' },
         take: EVENTS_PAGE_SIZE,
       });
@@ -396,7 +418,9 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeo
     '/api/look-requests/:id',
     authed(async (actor, req, res) => {
       requireRole(actor, 'OWNER', 'OPERATOR');
-      const { status, expectedVersion } = updateLookRequestInputSchema.parse(req.body);
+      const input = updateLookRequestInputSchema.parse(req.body);
+      const { status } = input;
+      const expectedVersion = bugs.has('stale-write') ? undefined : input.expectedVersion;
       const id = z.string().parse(req.params['id']);
       const updated = await record(actor.incident.id, async (tx) => {
         const current = await tx.droneRequest.findFirst({
@@ -461,12 +485,14 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeo
     authed(async ({ participant, incident }, req, res) => {
       const id = z.string().parse(req.params['id']);
       await record(incident.id, async (tx) => {
-        const message = await tx.message.findFirst({ where: { id, incidentId: incident.id } });
+        const message = await tx.message.findFirst({
+          where: bugs.has('cross-incident-ack') ? { id } : { id, incidentId: incident.id },
+        });
         if (!message) throw new HttpError(404, 'Broadcast not found');
         const key = { messageId_participantId: { messageId: id, participantId: participant.id } };
         const existing = await tx.messageAck.findUnique({ where: key });
         // A repeated ACK is a no-op, so a retry cannot write a second ledger row.
-        if (existing?.status === 'ACKED') return { result: id, event: null };
+        if (existing?.status === 'ACKED' && !bugs.has('double-ack')) return { result: id, event: null };
         await tx.messageAck.upsert({
           where: key,
           create: { messageId: id, participantId: participant.id, status: 'ACKED' },
@@ -518,7 +544,8 @@ export function createApp({ db, redis, log, jwtSecret, cookieSecure, readyzTimeo
       });
       publish(result.event);
       await redis.set(revokedKey(id), '1');
-      for (const socket of await io.in(room(id)).fetchSockets()) {
+      const sockets = bugs.has('close-keeps-sockets') ? [] : await io.in(room(id)).fetchSockets();
+      for (const socket of sockets) {
         if (socket.data.participantId !== actor.participant.id) socket.disconnect(true);
       }
       res.json(result.result);

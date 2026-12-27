@@ -67,3 +67,30 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v --remove-orphans
+
+  bughunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: lir, POSTGRES_PASSWORD: ci_only, POSTGRES_DB: lir }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U lir" --health-interval 3s --health-retries 20
+      redis:
+        image: valkey/valkey:8-alpine
+        ports: ['6379:6379']
+    env:
+      DATABASE_URL: postgresql://lir:ci_only@localhost:5432/lir
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lir/api exec prisma generate
+      - run: pnpm --filter @lir/api exec prisma migrate deploy
+      - run: pnpm bughunt

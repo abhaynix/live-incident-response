@@ -8,6 +8,8 @@ const envSchema = z.object({
   /** Empty means: generate a random secret at start. Sessions then end on restart. */
   JWT_SECRET: z.union([z.literal(''), z.string().min(32)]).default(''),
   COOKIE_SECURE: z.stringbool().default(false),
+  /** Comma-separated bug ids from bugs.ts. Testing only. */
+  INJECT_BUGS: z.string().default(''),
 });
 
 export type Env = z.infer<typeof envSchema>;

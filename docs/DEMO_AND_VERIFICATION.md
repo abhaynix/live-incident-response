@@ -73,3 +73,25 @@ await fetch('/api/broadcasts', { method: 'POST', headers: { 'content-type': 'app
 | `pnpm test:e2e` with the stack running | Two-client delivery under 500 ms, disconnect replay, close |
 
 See also the [traceability matrix](REQUIREMENTS_TRACEABILITY.md).
+
+## Injected product bugs
+
+Demo Controls injects network and load faults. `INJECT_BUGS` injects server-side product defects. The suite in `apps/api/oracle` uses only HTTP and Socket.IO and is not told which bug is on.
+
+| Bug id | Defect | Invariant that fails |
+|---|---|---|
+| `duplicate-join` | Join ignores `Idempotency-Key` | A double-submitted join adds one participant |
+| `double-ack` | Repeated ACK writes a second ledger row | A repeated ACK is recorded once |
+| `stale-write` | `expectedVersion` is ignored on look requests | A write based on a stale version is rejected |
+| `replay-skips-event` | Replay drops the first missed event | Replay returns every later event |
+| `close-keeps-sockets` | Close leaves responder sockets open | Close drops live responder sockets |
+| `cross-incident-ack` | ACK lookup ignores the incident | No cross-incident actions |
+
+With `DATABASE_URL` (migrated) and `REDIS_URL` set:
+
+```bash
+pnpm bughunt                                # clean passes, each bug is caught
+pnpm --filter @lir/api run bughunt --blind  # one secret bug or none, revealed after
+```
+
+Limits: all six are server bugs, and the invariants were written alongside them. This shows the suite detects these defect classes, not unknown ones. Client-side bugs are not injected.
