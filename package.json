@@ -11,6 +11,7 @@
     "typecheck": "pnpm --filter @lir/shared run build && pnpm -r --if-present run typecheck",
     "lint": "eslint .",
     "test": "pnpm -r --if-present run test",
+    "bughunt": "pnpm --filter @lir/shared run build && pnpm --filter @lir/api run bughunt",
     "test:e2e": "pnpm --filter @lir/e2e run e2e",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },

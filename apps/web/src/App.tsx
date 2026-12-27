@@ -1,5 +1,5 @@
 import { incidentSchema, type Session } from '@lir/shared';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, getVersionConflict } from './api.js';
 import { AuditTimeline } from './audit/AuditTimeline.js';
 import { Feed } from './Feed.js';
@@ -25,6 +25,8 @@ export function App() {
   const [invite, setInvite] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  /** Kept while the form values are unchanged, so a retry cannot join twice. */
+  const joinAttempt = useRef({ values: '', key: '' });
 
   const fail = (err: unknown) => {
     console.error(err);
@@ -63,7 +65,13 @@ export function App() {
     setPending(true);
     setError(null);
     const form = new FormData(event.currentTarget);
-    api.join(joinToken ?? '', String(form.get('name')), String(form.get('role'))).then((joined) => {
+    const name = String(form.get('name'));
+    const role = String(form.get('role'));
+    const values = JSON.stringify([name, role]);
+    if (joinAttempt.current.values !== values) {
+      joinAttempt.current = { values, key: crypto.randomUUID() };
+    }
+    api.join(joinToken ?? '', name, role, joinAttempt.current.key).then((joined) => {
       window.history.replaceState(null, '', '/');
       setSession(joined);
     }, fail);

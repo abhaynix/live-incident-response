@@ -4,6 +4,7 @@ import { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { createApp } from './app.js';
 import { newToken } from './auth.js';
+import { parseBugs } from './bugs.js';
 import { loadEnv } from './env.js';
 
 const env = loadEnv(process.env);
@@ -14,7 +15,12 @@ redis.on('error', (err) => log.error({ err }, 'redis error'));
 
 if (!env.JWT_SECRET) log.warn('JWT_SECRET not set: sessions end when the API restarts');
 
+const bugs = parseBugs(env.INJECT_BUGS);
+// Names are not logged, so a blind run stays blind.
+if (bugs.size > 0) log.warn('INJECT_BUGS is set: this server is deliberately defective');
+
 const app = createApp({
+  bugs,
   db,
   redis,
   log,
